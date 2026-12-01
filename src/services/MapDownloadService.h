@@ -278,4 +278,7 @@ private:
     // published one has a different digest and is tried normally.
     QString m_rejectedCompressedDigest;
     QString m_rejectedDeltaDigest;
+
+    bool m_hashingDisplay = false;
+    bool m_hashingRouting = false;
 };

@@ -226,17 +226,11 @@ void MapDownloadService::reloadMetadata()
     // The constructor's sweep ran against the unmounted mount point.
     sweepStaleScratch();
 
-    const MapMetadata fresh = MapMetadata::load(m_metadataPath);
-    const bool haveMetadata = !(fresh.region.isEmpty() && fresh.lastUpdateCheck.isEmpty());
-    const bool changed = fresh.region != m_metadata.region
-        || fresh.lastUpdateCheck != m_metadata.lastUpdateCheck
-        || fresh.updateAvailable != m_metadata.updateAvailable
-        || fresh.displayUpdateAvailable != m_metadata.displayUpdateAvailable
-        || fresh.routingUpdateAvailable != m_metadata.routingUpdateAvailable;
-
-    if (haveMetadata && changed) {
+    MapMetadata fresh = MapMetadata::load(m_metadataPath);
+    fresh.normaliseUpdateTargets();
+    const QJsonObject freshJson = fresh.toJson();
+    if (freshJson != MapMetadata().toJson() && freshJson != m_metadata.toJson()) {
         m_metadata = fresh;
-        m_metadata.normaliseUpdateTargets();
 
         if (!m_metadata.region.isEmpty() && m_resolvedSlug.isEmpty()) {
             m_resolvedSlug = m_metadata.region;
@@ -249,16 +243,18 @@ void MapDownloadService::reloadMetadata()
         }
         emit updateTargetsChanged();
 
-        adoptInstalledMaps();
-        computeMissingDigests();
-        seedEstimatesFromMetadata();
-        emit partialStateChanged();
-
         qDebug() << "Map metadata reloaded after /data became available: region"
                  << (m_resolvedSlug.isEmpty() ? QStringLiteral("(none)") : m_resolvedSlug)
                  << "lastCheck" << (m_metadata.lastUpdateCheck.isEmpty()
                                     ? QStringLiteral("(never)") : m_metadata.lastUpdateCheck);
     }
+
+    // Maps installed by the flasher arrive without metadata.json, so adopt
+    // whatever is on disk whether or not there was anything to reload.
+    adoptInstalledMaps();
+    computeMissingDigests();
+    seedEstimatesFromMetadata();
+    emit partialStateChanged();
 
     // The constructor already published the maps hash, and before the mount it
     // said "no tiles" regardless of what is on disk. Size and mtime come from the
@@ -1698,11 +1694,14 @@ void MapDownloadService::computeMissingDigests()
         bool isDisplay;
     };
 
+    // reloadMetadata() runs on every change in the maps directory, including
+    // the metadata write that follows each digest, so skip a file whose hash
+    // is still in flight.
     QList<Job> jobs;
-    if (m_metadata.displayTiles && m_metadata.displayTiles->digest.isEmpty()
+    if (!m_hashingDisplay && m_metadata.displayTiles && m_metadata.displayTiles->digest.isEmpty()
         && QFile::exists(displayDestPath()))
         jobs.append({displayDestPath(), true});
-    if (m_metadata.valhallaTiles && m_metadata.valhallaTiles->digest.isEmpty()
+    if (!m_hashingRouting && m_metadata.valhallaTiles && m_metadata.valhallaTiles->digest.isEmpty()
         && QFile::exists(routingDestPath()))
         jobs.append({routingDestPath(), false});
 
@@ -1712,6 +1711,7 @@ void MapDownloadService::computeMissingDigests()
     qDebug() << "Computing SHA256 for" << jobs.size() << "installed map file(s)";
 
     for (const auto &job : jobs) {
+        (job.isDisplay ? m_hashingDisplay : m_hashingRouting) = true;
         auto future = QtConcurrent::run([path = job.filePath]() { return FileOps::sha256File(path); });
 
         auto *watcher = new QFutureWatcher<QString>(this);
@@ -1719,17 +1719,18 @@ void MapDownloadService::computeMissingDigests()
                 [this, watcher, isDisplay = job.isDisplay]() {
             QString digest = watcher->result();
             watcher->deleteLater();
+            (isDisplay ? m_hashingDisplay : m_hashingRouting) = false;
 
             if (digest.isEmpty())
                 return;
 
-            if (isDisplay && m_metadata.displayTiles) {
-                m_metadata.displayTiles->digest = digest;
-                qDebug() << "Computed display map digest:" << digest;
-            } else if (!isDisplay && m_metadata.valhallaTiles) {
-                m_metadata.valhallaTiles->digest = digest;
-                qDebug() << "Computed routing map digest:" << digest;
-            }
+            // An install that finished meanwhile already recorded its digest,
+            // and this one belongs to the file it replaced.
+            auto &tiles = isDisplay ? m_metadata.displayTiles : m_metadata.valhallaTiles;
+            if (!tiles || !tiles->digest.isEmpty())
+                return;
+            tiles->digest = digest;
+            qDebug() << "Computed" << (isDisplay ? "display" : "routing") << "map digest:" << digest;
             persistMetadata();
         });
         watcher->setFuture(future);

@@ -166,6 +166,31 @@ private slots:
         compressed.insert(QStringLiteral("codec"), QStringLiteral("future"));
         QVERIFY(!TileCapabilityPolicy::supports(compressed, QStringLiteral("routing-compressed"), region, routingCaps, mapHash));
     }
+    // On the DBC the service is built before /data is mounted. A vehicle the
+    // flasher provisioned has tiles but no metadata.json, and the scratch of
+    // an interrupted install only becomes visible after the mount.
+    void reloadAfterMountAdoptsAndSweeps() {
+        QTemporaryDir d; QVERIFY(d.isValid());
+        const QString store = d.filePath("maps");
+        MapDownloadService service(nullptr, nullptr, store);
+        QVERIFY(!service.m_metadata.displayTiles && !service.m_metadata.valhallaTiles);
+
+        QVERIFY(QDir().mkpath(store + "/.download"));
+        put(store + "/map.mbtiles", "display tiles");
+        put(store + "/tiles.tar", "routing tiles");
+        put(store + "/.download/map-base-deadbeef.canon", "half a stream");
+        put(store + "/.download/routing.tar.part.3", "half a decompressed archive");
+        service.reloadMetadata();
+
+        QVERIFY(QDir(store + "/.download").entryList(QDir::Files).isEmpty());
+        QVERIFY(service.m_metadata.displayTiles && service.m_metadata.valhallaTiles);
+        QTRY_COMPARE(service.m_metadata.displayTiles->digest, sha("display tiles"));
+        QTRY_COMPARE(service.m_metadata.valhallaTiles->digest, sha("routing tiles"));
+        const MapMetadata saved = MapMetadata::load(store + "/metadata.json");
+        QVERIFY(saved.displayTiles && saved.valhallaTiles);
+        QCOMPARE(saved.displayTiles->digest, sha("display tiles"));
+        QCOMPARE(saved.valhallaTiles->digest, sha("routing tiles"));
+    }
     void strictV2JsonRejectsDuplicateKeys() {
         QJsonObject parsed;
         QVERIFY(StrictJson::parseObject(R"({"version":2,"regions":{}})", &parsed));
