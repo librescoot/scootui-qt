@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -10,6 +11,8 @@
 #include <cstdio>
 #include <fcntl.h>
 #include <unistd.h>
+
+#include <functional>
 
 // The DBC loses power without syncing (locking the scooter cuts dashboard
 // power outright), so anything that has to survive goes through these.
@@ -54,6 +57,28 @@ inline bool writeFileDurably(const QString &path, const QByteArray &contents)
         || ::fsync(f.handle()) != 0)
         return false;
     return f.commit() && syncDirectory(dir);
+}
+
+// Lowercase hex sha256 of a file. Empty when it cannot be opened or read, or
+// when cancelled() returns true between blocks.
+inline QString sha256File(const QString &path, const std::function<bool()> &cancelled = {})
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    QByteArray buf(1 << 16, Qt::Uninitialized);
+    for (;;) {
+        if (cancelled && cancelled())
+            return {};
+        const qint64 n = f.read(buf.data(), buf.size());
+        if (n < 0)
+            return {};
+        if (n == 0)
+            break;
+        hash.addData(QByteArrayView(buf.constData(), n));
+    }
+    return QString::fromLatin1(hash.result().toHex());
 }
 
 }  // namespace FileOps

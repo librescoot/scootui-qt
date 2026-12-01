@@ -217,7 +217,7 @@ public:
         QFile::remove(baseCanon);
         QFile::remove(patch);
 
-        const QString targetDigest = hashFile(targetCanon, cancelled);
+        const QString targetDigest = FileOps::sha256File(targetCanon, cancelled);
         if (stopped()) return fail(Result::Cancelled, {});
         if (targetDigest != h.targetCanonicalSha256)
             return fail(Result::Failed, QStringLiteral("reconstructed map failed verification"));
@@ -362,21 +362,6 @@ private:
             }
         }
         return o.flush();
-    }
-
-    static QString hashFile(const QString &path, const std::function<bool()> &cancelled)
-    {
-        QFile f(path);
-        if (!f.open(QIODevice::ReadOnly)) return {};
-        QCryptographicHash hash(QCryptographicHash::Sha256);
-        char buf[1 << 16];
-        while (!f.atEnd()) {
-            if (cancelled && cancelled()) return {};
-            const qint64 n = f.read(buf, sizeof(buf));
-            if (n <= 0) return {};
-            hash.addData(QByteArrayView(buf, n));
-        }
-        return QString::fromLatin1(hash.result().toHex());
     }
 
     // Canonical value encoding, see tools/canonical-mbtiles.py.

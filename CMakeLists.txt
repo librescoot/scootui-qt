@@ -1318,6 +1318,11 @@ if(BUILD_TESTING)
     target_link_libraries(map_metadata_test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME map_metadata_test COMMAND map_metadata_test)
 
+    qt_add_executable(file_ops_test tests/FileOpsTest.cpp src/utils/FileOps.h)
+    target_include_directories(file_ops_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(file_ops_test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME file_ops_test COMMAND file_ops_test)
+
     qt_add_executable(hdiff_patcher_test tests/HDiffPatcherTest.cpp src/utils/HDiffPatcher.h src/utils/FileOps.h)
     target_include_directories(hdiff_patcher_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(hdiff_patcher_test PRIVATE Qt6::Core Qt6::Test)

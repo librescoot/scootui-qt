@@ -1156,17 +1156,10 @@ void MapDownloadService::doVerify(const QString &filePath, const QString &expect
     };
     // The sync keeps the bulk of finishInstall()'s fsync off the GUI thread.
     auto future = QtConcurrent::run([filePath]() -> Verified {
-        QFile f(filePath);
-        if (!f.open(QIODevice::ReadOnly))
+        const QString digest = FileOps::sha256File(filePath);
+        if (digest.isEmpty())
             return {};
-        QCryptographicHash hash(QCryptographicHash::Sha256);
-        char buf[65536];
-        while (!f.atEnd()) {
-            qint64 read = f.read(buf, sizeof(buf));
-            if (read > 0)
-                hash.addData(QByteArrayView(buf, read));
-        }
-        return {QString::fromLatin1(hash.result().toHex()), FileOps::syncFile(filePath)};
+        return {digest, FileOps::syncFile(filePath)};
     });
 
     auto *watcher = new QFutureWatcher<Verified>(this);
@@ -1715,19 +1708,7 @@ void MapDownloadService::computeMissingDigests()
     qDebug() << "Computing SHA256 for" << jobs.size() << "installed map file(s)";
 
     for (const auto &job : jobs) {
-        auto future = QtConcurrent::run([path = job.filePath]() -> QString {
-            QFile f(path);
-            if (!f.open(QIODevice::ReadOnly))
-                return {};
-            QCryptographicHash hash(QCryptographicHash::Sha256);
-            char buf[65536];
-            while (!f.atEnd()) {
-                qint64 read = f.read(buf, sizeof(buf));
-                if (read > 0)
-                    hash.addData(QByteArrayView(buf, read));
-            }
-            return QString::fromLatin1(hash.result().toHex());
-        });
+        auto future = QtConcurrent::run([path = job.filePath]() { return FileOps::sha256File(path); });
 
         auto *watcher = new QFutureWatcher<QString>(this);
         connect(watcher, &QFutureWatcher<QString>::finished, this,
