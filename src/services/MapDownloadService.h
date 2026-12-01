@@ -155,6 +155,9 @@ private:
     void startMapDeltaInstall(const QString &patchPath, const QString &destPath);
     void startDisplayDownload();
     bool isDeltaPart(bool isDisplay, const QString &path) const;
+    // Removes every part of one side except those the current asset would
+    // resume; all of them once that side is done.
+    void pruneStaleParts(bool isDisplay);
     void fallbackDelta(bool isDisplay, const QString &reason);
     // Tail of doInstall: the atomic rename plus the metadata bookkeeping that
     // follows it. Always runs on the thread that owns this object.

@@ -19,10 +19,12 @@
 class FakeReply : public QNetworkReply
 {
 public:
-    FakeReply(const QNetworkRequest &request, QByteArray bytes, QObject *parent)
+    FakeReply(const QNetworkRequest &request, QByteArray bytes, QObject *parent,
+              int status = 200, const QByteArray &contentRange = {})
         : QNetworkReply(parent), m_bytes(std::move(bytes)) {
         setRequest(request); setUrl(request.url()); open(QIODevice::ReadOnly | QIODevice::Unbuffered);
-        setAttribute(QNetworkRequest::HttpStatusCodeAttribute, 200);
+        setAttribute(QNetworkRequest::HttpStatusCodeAttribute, status);
+        if (!contentRange.isEmpty()) setRawHeader("Content-Range", contentRange);
         QTimer::singleShot(0, this, [this] { emit readyRead(); setFinished(true); emit finished(); });
     }
     void abort() override { setError(OperationCanceledError, QStringLiteral("cancelled")); }
@@ -42,11 +44,16 @@ class FakeNetwork : public QNetworkAccessManager
 {
 public:
     QHash<QString, QByteArray> responses;
+    QHash<QString, int> statuses;
+    QHash<QString, QByteArray> contentRanges;
     QStringList requests;
+    QHash<QString, QByteArray> ranges;
 protected:
     QNetworkReply *createRequest(Operation, const QNetworkRequest &request, QIODevice *) override {
         const QString url=request.url().toString(); requests.append(url);
-        return new FakeReply(request, responses.value(url), this);
+        ranges.insert(url, request.rawHeader("Range"));
+        return new FakeReply(request, responses.value(url), this, statuses.value(url, 200),
+                             contentRanges.value(url));
     }
 };
 
@@ -190,6 +197,64 @@ private slots:
         QVERIFY(saved.displayTiles && saved.valhallaTiles);
         QCOMPARE(saved.displayTiles->digest, sha("display tiles"));
         QCOMPARE(saved.valhallaTiles->digest, sha("routing tiles"));
+    }
+    // Nothing but a 200 or a 206 that continues the part may be written to it.
+    void rejectedResponsesLeaveNoBody() {
+        struct Case { int status; QByteArray range; QByteArray existing; qint64 partAfter; };
+        const QByteArray body("abcdefghij");
+        for (const Case &c : {Case{503, {}, {}, 0}, Case{404, {}, "abcd", 4},
+                              Case{206, "bytes 0-9/10", "abcd", 0}, Case{206, {}, "abcd", 0}}) {
+            QTemporaryDir d; QVERIFY(d.isValid());
+            MapDownloadService service(nullptr, nullptr, d.path());
+            auto *net = new FakeNetwork; net->setParent(&service); service.m_nam = net;
+            const QString url = QStringLiteral("https://example.invalid/map.mbtiles");
+            net->responses[url] = c.status == 206 ? body : QByteArray("<html>error page</html>");
+            net->statuses[url] = c.status;
+            net->contentRanges[url] = c.range;
+            service.m_displayAsset.digest = sha(body);
+            const QString part = service.displayPartPath();
+            if (!c.existing.isEmpty()) {
+                QVERIFY(QDir().mkpath(service.downloadDir()));
+                put(part, c.existing);
+            }
+            service.doDownloadFile(url, part, sha(body), body.size(), true);
+            QTRY_COMPARE(int(service.status()), int(ScootEnums::MapDownloadStatus::Error));
+            QCOMPARE(QFileInfo(part).size(), c.partAfter);
+            QVERIFY(!QFile::exists(d.filePath("map.mbtiles")));
+        }
+    }
+    // A part left by another target, or by a build that named parts without a
+    // digest, is dropped; the current target's part resumes from its end.
+    void resumeContinuesOnlyTheTargetPart() {
+        QTemporaryDir d; QVERIFY(d.isValid());
+        const QByteArray body("abcdefghij");
+        const QString store = d.filePath("store");
+        QVERIFY(QDir().mkpath(store + "/.download"));
+        put(store + "/.download/display." + sha(body) + ".mbtiles.part", "abcd");
+        put(store + "/.download/display." + sha("older") + ".mbtiles.part", "older");
+        put(store + "/.download/display.mbtiles.part", "legacy");
+        MapDownloadService service(nullptr, nullptr, store);
+        auto *net = new FakeNetwork; net->setParent(&service); service.m_nam = net;
+        const QString manifestUrl = QStringLiteral("https://downloads.librescoot.org/releases/v2/maps-routing.json");
+        const QString url = QStringLiteral("https://example.invalid/map.mbtiles");
+        QJsonObject map{{"version", "tiles-20261101T000000Z"}, {"sha256", sha(body)},
+                        {"url", url}, {"size", double(body.size())},
+                        {"kind", "map"}, {"region", "bremen"}, {"format", "mbtiles-mvt-v1"},
+                        {"requires", QJsonArray{"map.format.mbtiles-mvt-v1"}}};
+        QJsonObject manifest{{"version", 2}, {"regions", QJsonObject{{"bremen", QJsonObject{{"map", map}}}}}};
+        net->responses[manifestUrl] = QJsonDocument(manifest).toJson();
+        net->responses[url] = body.mid(4);
+        net->statuses[url] = 206;
+        net->contentRanges[url] = "bytes 4-9/10";
+        service.m_resolvedSlug = QStringLiteral("bremen");
+        service.m_needsDisplay = true; service.m_displayDone = false;
+        service.m_needsRouting = false; service.m_routingDone = true;
+        QSignalSpy completed(&service, &MapDownloadService::downloadComplete);
+        service.doFetchReleases(true, false);
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(net->ranges.value(url), QByteArray("bytes=4-"));
+        QCOMPARE(slurp(store + "/map.mbtiles"), body);
+        QVERIFY(QDir(store + "/.download").entryList(QDir::Files).isEmpty());
     }
     void strictV2JsonRejectsDuplicateKeys() {
         QJsonObject parsed;
@@ -581,7 +646,7 @@ void MapDownloadServiceTest::runMapScenario(bool corruptDelta, bool staleBase, b
     // does not report the update again.
     QCOMPARE(service.m_metadata.displayTiles->digest, sha(targetBytes));
     QCOMPARE(service.m_metadata.displayTiles->version, QStringLiteral("tiles-20261101T000000Z"));
-    QVERIFY(QDir(store + "/.download").entryList({"map-*", "*.hdelta.part", "display.mbtiles.part*"}, QDir::Files).isEmpty());
+    QVERIFY(QDir(store + "/.download").entryList({"map-*", "display.*.part", "display.mbtiles.part*"}, QDir::Files).isEmpty());
     qputenv("PATH", oldPath);
 }
 

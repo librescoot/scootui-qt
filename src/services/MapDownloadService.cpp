@@ -31,6 +31,23 @@
 #include <QProcess>
 #endif
 
+// Generation-suffixed worker outputs, removed by sweepStaleScratch().
+static const QLatin1String DisplayScratchPrefix{"display.mbtiles.part."};
+static const QLatin1String RoutingScratchPrefix{"routing.tar.part."};
+
+// Start offset of a "bytes START-END/TOTAL" Content-Range, -1 when absent or
+// malformed.
+static qint64 contentRangeStart(const QNetworkReply *reply)
+{
+    const QByteArray value = reply->rawHeader("Content-Range").trimmed();
+    const qsizetype dash = value.indexOf('-');
+    if (!value.startsWith("bytes ") || dash <= 6)
+        return -1;
+    bool ok = false;
+    const qint64 start = value.mid(6, dash - 6).trimmed().toLongLong(&ok);
+    return ok ? start : -1;
+}
+
 // QFuture reports progress as an int, so the decompression pass scales its
 // byte count into this many steps before handing it over.
 static constexpr int DecompressProgressSteps = 10000;
@@ -205,10 +222,9 @@ void MapDownloadService::sweepStaleScratch()
     // running the only possible user is a cancelled worker, which deletes its
     // own output on the way out anyway.
     QDir download(downloadDir());
-    const QString routingScratch = QFileInfo(routingPartPath()).fileName() + QLatin1String(".*");
-    const QString displayScratch = QFileInfo(displayPartPath()).fileName() + QLatin1String(".*");
     for (const QString &name : download.entryList(
-             {routingScratch, displayScratch, QStringLiteral("map-*.canon"), QStringLiteral("map-*.hdiff")},
+             {RoutingScratchPrefix + QLatin1Char('*'), DisplayScratchPrefix + QLatin1Char('*'),
+              QStringLiteral("map-*.canon"), QStringLiteral("map-*.hdiff")},
              QDir::Files)) {
         download.remove(name);
     }
@@ -359,14 +375,32 @@ void MapDownloadService::publishToRedis()
 
 bool MapDownloadService::hasPartialDisplayDownload() const
 {
-    return QFile::exists(displayPartPath())
-        || !QDir(downloadDir()).entryList({QStringLiteral("display.*.hdelta.part")}, QDir::Files).isEmpty();
+    return !QDir(downloadDir()).entryList({QStringLiteral("display.*.part")}, QDir::Files).isEmpty();
 }
 
 bool MapDownloadService::hasPartialRoutingDownload() const
 {
-    return QFile::exists(routingPartPath()) || QFile::exists(routingCompressedPartPath())
-        || !QDir(downloadDir()).entryList({QStringLiteral("routing.*.hdelta.part")}, QDir::Files).isEmpty();
+    return !QDir(downloadDir()).entryList({QStringLiteral("routing.*.part")}, QDir::Files).isEmpty();
+}
+
+void MapDownloadService::pruneStaleParts(bool isDisplay)
+{
+    const AssetInfo &asset = isDisplay ? m_displayAsset : m_routingAsset;
+    QStringList keep;
+    if (!(isDisplay ? m_displayDone : m_routingDone)) {
+        if (asset.useDelta())
+            keep << QFileInfo(isDisplay ? displayDeltaPartPath() : routingDeltaPartPath()).fileName();
+        keep << QFileInfo(isDisplay ? displayPartPath()
+                                    : (asset.useCompressed() ? routingCompressedPartPath()
+                                                             : routingPartPath())).fileName();
+    }
+    QDir download(downloadDir());
+    const QString pattern = isDisplay ? QStringLiteral("display.*.part") : QStringLiteral("routing.*.part");
+    for (const QString &file : download.entryList({pattern}, QDir::Files)) {
+        if (!keep.contains(file))
+            download.remove(file);
+    }
+    emit partialStateChanged();
 }
 
 void MapDownloadService::setStatus(ScootEnums::MapDownloadStatus s)
@@ -943,6 +977,10 @@ void MapDownloadService::doFetchReleases(bool needsDisplay, bool needsRouting)
             }
         }
 
+        // Before the disk check: a part for any other target is dead weight.
+        if (needsDisplay) pruneStaleParts(true);
+        if (needsRouting) pruneStaleParts(false);
+
         emit estimatesChanged();
 
         // Both artifacts already match the installed digests - nothing to download.
@@ -974,14 +1012,7 @@ void MapDownloadService::doFetchReleases(bool needsDisplay, bool needsRouting)
 
 void MapDownloadService::startDisplayDownload()
 {
-    // Drop a delta part that is not the one about to be used: a new target
-    // version changes the delta's name, and the old part is dead weight.
-    QDir download(downloadDir());
-    const QString activeDelta = QFileInfo(displayDeltaPartPath()).fileName();
-    for (const auto &file : download.entryList({QStringLiteral("display.*.hdelta.part")}, QDir::Files)) {
-        if (!m_displayAsset.useDelta() || file != activeDelta) download.remove(file);
-    }
-    emit partialStateChanged();
+    pruneStaleParts(true);
     if (m_displayAsset.useDelta()) {
         doDownloadFile(m_displayAsset.deltaUrl, displayDeltaPartPath(),
                        m_displayAsset.deltaDigest, m_displayAsset.deltaSize, true);
@@ -1000,21 +1031,14 @@ void MapDownloadService::startRoutingDownload()
     // for the path not taken is then dead weight, up to ~725 MB of it on /data,
     // and it keeps hasPartialRoutingDownload() true for good. Drop it here,
     // where the choice is actually made.
-    QDir download(downloadDir());
-    const QString activeDelta = QFileInfo(routingDeltaPartPath()).fileName();
-    for (const auto &file : download.entryList({QStringLiteral("routing.*.hdelta.part")}, QDir::Files)) {
-        if (!m_routingAsset.useDelta() || file != activeDelta) download.remove(file);
-    }
+    pruneStaleParts(false);
     if (m_routingAsset.useDelta()) {
         doDownloadFile(m_routingAsset.deltaUrl, routingDeltaPartPath(),
                        m_routingAsset.deltaDigest, m_routingAsset.deltaSize, false);
         return;
     }
-    const bool compressed = m_routingAsset.useCompressed();
-    QFile::remove(compressed ? routingPartPath() : routingCompressedPartPath());
-    emit partialStateChanged();
 
-    if (compressed) {
+    if (m_routingAsset.useCompressed()) {
         doDownloadFile(m_routingAsset.compressedUrl, routingCompressedPartPath(),
                        m_routingAsset.compressedDigest, m_routingAsset.compressedSize, false);
     } else {
@@ -1049,7 +1073,9 @@ void MapDownloadService::doDownloadFile(const QString &url, const QString &destP
     const quint64 generation = m_operationGeneration;
     auto *file = new QFile(destPath, this);
     QIODevice::OpenMode mode = existingSize > 0 ? QIODevice::Append : QIODevice::WriteOnly;
-    auto resumeAppend = std::make_shared<bool>(existingSize > 0);
+    // Set at the first readyRead, before any body byte reaches the part.
+    auto statusChecked = std::make_shared<bool>(false);
+    auto rejection = std::make_shared<QString>();
     if (!file->open(mode)) {
         setError(QStringLiteral("Could not open file for writing"));
         file->deleteLater();
@@ -1066,19 +1092,32 @@ void MapDownloadService::doDownloadFile(const QString &url, const QString &destP
     // from previously-finished files in this session (e.g. display done, now
     // downloading routing). Together they give the cumulative session bytes.
     connect(reply, &QNetworkReply::readyRead, this,
-            [this, generation, reply, file, resumeAppend]() {
-        if (!isCurrentOperation(generation)) return;
+            [this, generation, reply, file, existingSize, statusChecked, rejection]() {
+        if (!isCurrentOperation(generation) || !rejection->isEmpty()) return;
 
-        // We opened in Append mode expecting a 206 Partial Content, but some
-        // servers ignore the Range header and answer with the full body (200).
-        if (*resumeAppend) {
+        // An error page must not become part of the resume prefix, and a 206
+        // only continues the part if it starts exactly where the part ends.
+        if (!*statusChecked) {
+            *statusChecked = true;
             const int statusCode =
                 reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            if (statusCode == 200) {
+            if (statusCode == 206 && contentRangeStart(reply) != existingSize) {
+                // The part itself may be fine, but this server cannot extend
+                // it. Start the next attempt from scratch.
+                file->resize(0);
+                *rejection = QStringLiteral("Download failed: server resumed at the wrong offset");
+            } else if (statusCode != 200 && statusCode != 206) {
+                *rejection = QStringLiteral("Download failed with HTTP %1").arg(statusCode);
+            }
+            if (!rejection->isEmpty()) {
+                reply->abort();
+                return;
+            }
+            // Servers that ignore the Range header answer with the full body.
+            if (statusCode == 200 && existingSize > 0) {
                 file->seek(0);
                 file->resize(0);
             }
-            *resumeAppend = false;
         }
 
         const QByteArray data = reply->readAll();
@@ -1095,7 +1134,7 @@ void MapDownloadService::doDownloadFile(const QString &url, const QString &destP
     });
 
     connect(reply, &QNetworkReply::finished, this,
-            [this, generation, reply, file, destPath, digest, isDisplay]() {
+            [this, generation, reply, file, destPath, digest, isDisplay, rejection]() {
         if (m_currentReply == reply)
             m_currentReply = nullptr;
         if (m_currentFile == file)
@@ -1109,6 +1148,14 @@ void MapDownloadService::doDownloadFile(const QString &url, const QString &destP
         // Already reported (e.g. the write-error abort above) - don't let the
         // aborted reply's stale HTTP status paper over that error.
         if (m_status == ScootEnums::MapDownloadStatus::Error) return;
+        if (!rejection->isEmpty()) {
+            if (isDeltaPart(isDisplay, destPath)) {
+                fallbackDelta(isDisplay, QStringLiteral("Delta download failed"));
+                return;
+            }
+            setError(*rejection);
+            return;
+        }
 
         const int statusCode =
             reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -1179,7 +1226,7 @@ void MapDownloadService::doVerify(const QString &filePath, const QString &expect
                 fallbackDelta(isDisplay, QStringLiteral("Delta download verification failed"));
                 return;
             }
-            if (!isDisplay && filePath.startsWith(routingPartPath() + QLatin1Char('.'))
+            if (!isDisplay && QFileInfo(filePath).fileName().startsWith(RoutingScratchPrefix)
                 && m_routingAsset.useCompressed()) {
                 m_rejectedCompressedDigest = m_routingAsset.compressedDigest;
                 m_routingAsset.compressedUrl.clear();
@@ -1268,7 +1315,7 @@ void MapDownloadService::fallbackDelta(bool isDisplay, const QString &reason)
 void MapDownloadService::startMapDeltaInstall(const QString &patchPath, const QString &destPath)
 {
     const quint64 generation = m_operationGeneration;
-    const QString output = displayPartPath() + QStringLiteral(".%1").arg(generation);
+    const QString output = downloadDir() + QLatin1Char('/') + DisplayScratchPrefix + QString::number(generation);
     const QString decoder = QStandardPaths::findExecutable(QStringLiteral("hpatchz"));
     const QString workDir = downloadDir();
     const QString baseDigest = m_displayAsset.deltaBaseDigest;
@@ -1320,7 +1367,7 @@ void MapDownloadService::startMapDeltaInstall(const QString &patchPath, const QS
 void MapDownloadService::startDeltaInstall(const QString &patchPath, const QString &destPath)
 {
     const quint64 generation = m_operationGeneration;
-    const QString output = routingPartPath() + QStringLiteral(".%1").arg(generation);
+    const QString output = downloadDir() + QLatin1Char('/') + RoutingScratchPrefix + QString::number(generation);
     const QString decoder = QStandardPaths::findExecutable(QStringLiteral("hpatchz"));
     const QString baseDigest = m_routingAsset.deltaBaseDigest;
     const QString targetDigest = m_routingAsset.digest;
@@ -1364,8 +1411,8 @@ void MapDownloadService::startDecompressInstall(const QString &compressedPath,
     // A cancelled decompressor may still be unwinding while a replacement
     // operation starts. Give each generation its own output so the old worker
     // cannot truncate or remove the replacement's file.
-    const QString decompressedPath = routingPartPath()
-        + QStringLiteral(".%1").arg(generation);
+    const QString decompressedPath = downloadDir() + QLatin1Char('/') + RoutingScratchPrefix
+        + QString::number(generation);
     const qint64 total = m_routingAsset.size;
 
     // The worker touches nothing but its QPromise. Progress goes out as a
@@ -1570,19 +1617,22 @@ QString MapDownloadService::downloadDir() const
     return mapsDir() + QStringLiteral("/.download");
 }
 
+// Parts are named by the digest they must verify against, so a part left by
+// an older target is never resumed as if it were the current one.
 QString MapDownloadService::displayPartPath() const
 {
-    return downloadDir() + QStringLiteral("/display.mbtiles.part");
+    return downloadDir() + QStringLiteral("/display.") + m_displayAsset.digest + QStringLiteral(".mbtiles.part");
 }
 
 QString MapDownloadService::routingPartPath() const
 {
-    return downloadDir() + QStringLiteral("/routing.tar.part");
+    return downloadDir() + QStringLiteral("/routing.") + m_routingAsset.digest + QStringLiteral(".tar.part");
 }
 
 QString MapDownloadService::routingCompressedPartPath() const
 {
-    return downloadDir() + QStringLiteral("/routing.tar.zst.part");
+    return downloadDir() + QStringLiteral("/routing.") + m_routingAsset.compressedDigest
+        + QStringLiteral(".tar.zst.part");
 }
 
 QString MapDownloadService::displayDeltaPartPath() const
