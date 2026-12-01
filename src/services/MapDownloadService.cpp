@@ -172,24 +172,7 @@ MapDownloadService::MapDownloadService(MdbRepository *repo, QObject *parent, con
     , m_repo(repo)
     , m_nam(new QNetworkAccessManager(this))
 {
-    // Generation-specific decompression outputs prevent a cancelled worker
-    // from touching its replacement. None can be live during construction,
-    // so remove leftovers from an interrupted previous process now.
-    QDir staleDownloadDir(downloadDir());
-    const QString decompressedPrefix = QFileInfo(routingPartPath()).fileName()
-        + QLatin1Char('.');
-    for (const QString &name : staleDownloadDir.entryList(
-             {decompressedPrefix + QLatin1Char('*')}, QDir::Files)) {
-        staleDownloadDir.remove(name);
-    }
-    // Map delta scratch: canonical streams, the staged patch and a rebuilt
-    // file that was never renamed into place. None survives a restart usefully.
-    const QString displayPrefix = QFileInfo(displayPartPath()).fileName() + QLatin1Char('.');
-    for (const QString &name : staleDownloadDir.entryList(
-             {QStringLiteral("map-*.canon"), QStringLiteral("map-*.hdiff"),
-              displayPrefix + QLatin1Char('*')}, QDir::Files)) {
-        staleDownloadDir.remove(name);
-    }
+    sweepStaleScratch();
 
     m_metadata = MapMetadata::load(m_metadataPath);
     if (!m_metadata.region.isEmpty()) {
@@ -213,6 +196,24 @@ MapDownloadService::MapDownloadService(MdbRepository *repo, QObject *parent, con
     emit partialStateChanged();
 }
 
+void MapDownloadService::sweepStaleScratch()
+{
+    // Worker outputs are generation-specific so a cancelled worker cannot
+    // touch its replacement's file. Map delta scratch covers canonical
+    // streams, the staged patch and a rebuilt file that was never renamed
+    // into place. None of it survives a restart usefully. With no operation
+    // running the only possible user is a cancelled worker, which deletes its
+    // own output on the way out anyway.
+    QDir download(downloadDir());
+    const QString routingScratch = QFileInfo(routingPartPath()).fileName() + QLatin1String(".*");
+    const QString displayScratch = QFileInfo(displayPartPath()).fileName() + QLatin1String(".*");
+    for (const QString &name : download.entryList(
+             {routingScratch, displayScratch, QStringLiteral("map-*.canon"), QStringLiteral("map-*.hdiff")},
+             QDir::Files)) {
+        download.remove(name);
+    }
+}
+
 void MapDownloadService::reloadMetadata()
 {
     // The constructor's read happens during createStores(), which on the DBC is
@@ -221,6 +222,9 @@ void MapDownloadService::reloadMetadata()
     // is actually there.
     if (m_status != ScootEnums::MapDownloadStatus::Idle)
         return;
+
+    // The constructor's sweep ran against the unmounted mount point.
+    sweepStaleScratch();
 
     const MapMetadata fresh = MapMetadata::load(m_metadataPath);
     const bool haveMetadata = !(fresh.region.isEmpty() && fresh.lastUpdateCheck.isEmpty());

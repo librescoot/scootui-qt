@@ -167,6 +167,9 @@ private:
 
     void fetchTilesManifest(std::function<void(const QJsonObject &)> callback);
 
+    // Removes worker scratch left by an interrupted process. Only safe while
+    // no operation is running.
+    void sweepStaleScratch();
     void computeMissingDigests();
     // Record map files that are on disk but absent from metadata.json, so their
     // digests get computed and later update checks have something to compare.
