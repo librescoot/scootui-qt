@@ -285,6 +285,7 @@ set(CPP_HEADERS
     src/l10n/Translations.h
     src/utils/FaultFormatter.h
     src/utils/ZstdDecompressor.h
+    src/utils/FileOps.h
     src/utils/HDiffPatcher.h
     src/utils/MapDeltaPatcher.h
     src/stores/FaultEventStore.h
@@ -1311,17 +1312,18 @@ if(BUILD_TESTING)
     qt_add_executable(map_metadata_test
         tests/MapMetadataTest.cpp
         src/models/MapMetadata.h
+        src/utils/FileOps.h
     )
     target_include_directories(map_metadata_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(map_metadata_test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME map_metadata_test COMMAND map_metadata_test)
 
-    qt_add_executable(hdiff_patcher_test tests/HDiffPatcherTest.cpp src/utils/HDiffPatcher.h)
+    qt_add_executable(hdiff_patcher_test tests/HDiffPatcherTest.cpp src/utils/HDiffPatcher.h src/utils/FileOps.h)
     target_include_directories(hdiff_patcher_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(hdiff_patcher_test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME hdiff_patcher_test COMMAND hdiff_patcher_test)
 
-    qt_add_executable(map_delta_patcher_test tests/MapDeltaPatcherTest.cpp src/utils/MapDeltaPatcher.h)
+    qt_add_executable(map_delta_patcher_test tests/MapDeltaPatcherTest.cpp src/utils/MapDeltaPatcher.h src/utils/FileOps.h)
     target_include_directories(map_delta_patcher_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(map_delta_patcher_test PRIVATE Qt6::Core Qt6::Sql Qt6::Test ZLIB::ZLIB)
     add_test(NAME map_delta_patcher_test COMMAND map_delta_patcher_test)
@@ -1329,7 +1331,7 @@ if(BUILD_TESTING)
     qt_add_executable(map_download_service_test
         tests/MapDownloadServiceTest.cpp
         src/services/MapDownloadService.cpp src/services/MapDownloadService.h
-        src/utils/ZstdDecompressor.cpp src/repositories/MdbRepository.h)
+        src/utils/ZstdDecompressor.cpp src/utils/FileOps.h src/repositories/MdbRepository.h)
     target_include_directories(map_download_service_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${ZSTD_INCLUDE_DIRS})
     target_link_libraries(map_download_service_test PRIVATE Qt6::Core Qt6::Test Qt6::Network Qt6::Sql Qt6::Concurrent ZLIB::ZLIB ${ZSTD_LIBRARIES})
     add_test(NAME map_download_service_test COMMAND map_download_service_test)

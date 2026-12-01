@@ -5,6 +5,7 @@
 #include "services/RegionalMapCatalog.h"
 #include "services/StrictJson.h"
 #include "services/TileCapabilityPolicy.h"
+#include "utils/FileOps.h"
 #include "utils/ZstdDecompressor.h"
 
 #include <QJsonDocument>
@@ -1149,8 +1150,12 @@ void MapDownloadService::doVerify(const QString &filePath, const QString &expect
         return;
     }
 
-    // Run SHA256 verification in background thread
-    auto future = QtConcurrent::run([filePath]() -> QString {
+    struct Verified {
+        QString digest;
+        bool synced = false;
+    };
+    // The sync keeps the bulk of finishInstall()'s fsync off the GUI thread.
+    auto future = QtConcurrent::run([filePath]() -> Verified {
         QFile f(filePath);
         if (!f.open(QIODevice::ReadOnly))
             return {};
@@ -1161,13 +1166,14 @@ void MapDownloadService::doVerify(const QString &filePath, const QString &expect
             if (read > 0)
                 hash.addData(QByteArrayView(buf, read));
         }
-        return QString::fromLatin1(hash.result().toHex());
+        return {QString::fromLatin1(hash.result().toHex()), FileOps::syncFile(filePath)};
     });
 
-    auto *watcher = new QFutureWatcher<QString>(this);
-    connect(watcher, &QFutureWatcher<QString>::finished, this,
+    auto *watcher = new QFutureWatcher<Verified>(this);
+    connect(watcher, &QFutureWatcher<Verified>::finished, this,
             [this, watcher, generation, expectedDigest, filePath, destPath, isDisplay]() {
-        QString computed = watcher->result();
+        const Verified verified = watcher->result();
+        const QString &computed = verified.digest;
         watcher->deleteLater();
 
         if (!isCurrentOperation(generation)) return;
@@ -1188,6 +1194,11 @@ void MapDownloadService::doVerify(const QString &filePath, const QString &expect
                 m_routingAsset.compressedSize = 0;
             }
             setError(QStringLiteral("Download verification failed, please retry"));
+            return;
+        }
+        if (!verified.synced) {
+            QFile::remove(filePath);
+            setError(QStringLiteral("Could not write map data to storage"));
             return;
         }
 
@@ -1453,11 +1464,12 @@ void MapDownloadService::finishInstall(const QString &installSource, const QStri
 {
     if (m_cancelled) return;
 
-    // Atomic replace via POSIX rename: downloadDir/mapsDir/valhalla all live on
-    // the same filesystem, so this swaps the file in a single step with no
-    // window where destPath is missing for a concurrent reader.
-    if (::rename(QFile::encodeName(installSource).constData(),
-                 QFile::encodeName(destPath).constData()) != 0) {
+    // downloadDir/mapsDir/valhalla all live on the same filesystem, so this
+    // swaps the file in a single step with no window where destPath is missing
+    // for a concurrent reader. It has to be on storage before metadata.json
+    // records the new digest, or a power cut leaves a holed file that no
+    // update check would ever replace.
+    if (!FileOps::durableRename(installSource, destPath)) {
         setError(QStringLiteral("Could not install maps"));
         return;
     }

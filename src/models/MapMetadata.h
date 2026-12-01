@@ -4,8 +4,9 @@
 #include <QJsonObject>
 #include <QFile>
 #include <QDir>
-#include <QSaveFile>
 #include <optional>
+
+#include "utils/FileOps.h"
 
 struct MapTileInfo {
     QString digest;
@@ -110,23 +111,6 @@ struct MapMetadata {
     }
 
     static bool save(const MapMetadata &meta, const QString &path = metadataPath()) {
-        QDir().mkpath(QFileInfo(path).absolutePath());
-
-        // QSaveFile writes to a temp file and only replaces the target on a
-        // successful commit(), so metadata.json is never seen truncated or
-        // half-written.
-        //
-        // That is integrity, not durability: QSaveFile does not fsync, so a
-        // power cut shortly after a write can revert the file to its previous
-        // contents entirely. Survivable here — a stale or missing metadata.json
-        // costs a re-check, not correctness — but do not copy this pattern for
-        // state that must not be lost. See OdometerMilestoneService's
-        // writeFileAtomic, or modem-service's data-usage counter, for the
-        // fsync-file-then-fsync-directory version.
-        QSaveFile f(path);
-        if (!f.open(QIODevice::WriteOnly))
-            return false;
-        f.write(QJsonDocument(meta.toJson()).toJson(QJsonDocument::Compact));
-        return f.commit();
+        return FileOps::writeFileDurably(path, QJsonDocument(meta.toJson()).toJson(QJsonDocument::Compact));
     }
 };

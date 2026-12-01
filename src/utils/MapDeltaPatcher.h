@@ -18,13 +18,14 @@
 
 #include <zlib.h>
 
-#include <fcntl.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
 #include <functional>
 #include <memory>
+
+#include "utils/FileOps.h"
 
 // Applies a published map delta to the installed MBTiles file.
 //
@@ -263,14 +264,9 @@ public:
             QFile::remove(output);
             return outcome;
         }
-        const int fd = ::open(QFile::encodeName(output).constData(), O_RDONLY);
-        if (fd >= 0) {
-            const int rc = ::fsync(fd);
-            ::close(fd);
-            if (rc != 0) {
-                QFile::remove(output);
-                return bad(QStringLiteral("cannot sync rebuilt map"));
-            }
+        if (!FileOps::syncFile(output)) {
+            QFile::remove(output);
+            return bad(QStringLiteral("cannot sync rebuilt map"));
         }
         return outcome;
     }

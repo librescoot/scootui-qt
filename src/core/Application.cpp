@@ -9,6 +9,7 @@
 #include "repositories/BootChannels.h"
 #include "repositories/BootPrefetch.h"
 #include "repositories/MdbRepository.h"
+#include "utils/FileOps.h"
 #include "repositories/InMemoryMdbRepository.h"
 #include "repositories/RedisMdbRepository.h"
 #include "models/EnumStrings.h"
@@ -643,6 +644,8 @@ void Application::createStores(QQmlApplicationEngine &engine)
             ::unlink(temporary.constData());
             if (::symlink(target.constData(), temporary.constData()) == 0
                 && ::rename(temporary.constData(), active.constData()) == 0) {
+                if (!FileOps::syncDirectory(QStringLiteral("/data/valhalla")))
+                    qWarning() << "Could not sync the regional routing selection:" << std::strerror(errno);
                 QProcess::startDetached(QStringLiteral("systemctl"),
                                         {QStringLiteral("restart"), QStringLiteral("valhalla")});
             } else {

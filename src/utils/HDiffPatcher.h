@@ -8,6 +8,8 @@
 #include <QString>
 #include <functional>
 
+#include "utils/FileOps.h"
+
 class HDiffPatcher
 {
 public:
@@ -64,6 +66,8 @@ public:
             || QFileInfo(output).size() != targetSize || digest(output) != targetDigest
             || digest(base) != baseDigest)
             return fail(cancelled() ? Result::Cancelled : Result::Failed, QStringLiteral("Routing delta verification failed"));
+        if (!FileOps::syncFile(output))
+            return fail(Result::Failed, QStringLiteral("Could not write routing data to storage"));
         return {Result::Ok, {}};
     }
 };

@@ -7,19 +7,14 @@
 #include "services/SettingsService.h"
 #include "models/Enums.h"
 #include "core/DataPartition.h"
+#include "utils/FileOps.h"
 
 #include <QDebug>
-#include <QDir>
 #include <QFile>
-#include <QFileInfo>
 #include <QRandomGenerator>
 #include <QStandardPaths>
 #include <QTextStream>
 #include <QTimer>
-
-#include <cstdio>
-#include <fcntl.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <cmath>
@@ -59,59 +54,14 @@ const QList<EasterEgg> kEasterEggs = [] {
     return eggs;
 }();
 
-// Write-temp, fsync, rename. The DBC loses power without syncing (a lock cuts
-// dashboard power outright), so a plain truncate-and-write can sit in the page
-// cache and never reach eMMC — and a milestone whose write is lost is a
-// milestone that celebrates again on the next ride.
+// A milestone whose write is lost is a milestone that celebrates again on the
+// next ride.
 bool writeFileAtomic(const QString &path, const QByteArray &contents)
 {
-    QFileInfo fi(path);
-    if (!QDir().mkpath(fi.absolutePath())) {
-        qWarning() << "OdometerMilestone: cannot create" << fi.absolutePath();
-        return false;
-    }
-    const QString tmp = path + QStringLiteral(".tmp");
-    {
-        QFile f(tmp);
-        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            qWarning() << "OdometerMilestone: failed to write" << tmp;
-            return false;
-        }
-        if (f.write(contents) != contents.size() || !f.flush()) {
-            qWarning() << "OdometerMilestone: short write to" << tmp;
-            f.close();
-            QFile::remove(tmp);
-            return false;
-        }
-        // flush() only clears Qt's buffer; this is what reaches the device.
-        if (::fsync(f.handle()) != 0) {
-            qWarning() << "OdometerMilestone: fsync failed for" << tmp;
-            f.close();
-            QFile::remove(tmp);
-            return false;
-        }
-    }
-    // rename(2) over an existing path is atomic, so a reader sees either the
-    // old contents or the new ones, never a truncated file.
-    if (::rename(QFile::encodeName(tmp).constData(), QFile::encodeName(path).constData()) != 0) {
-        qWarning() << "OdometerMilestone: failed to rename" << tmp << "to" << path;
-        QFile::remove(tmp);
-        return false;
-    }
-    // Fsyncing the file only commits its contents; the directory entry the
-    // rename created is a separate write, and without this the rename itself
-    // can be lost to a power cut while the data survives. modem-service's
-    // data-usage counter does the same.
-    const int dirFd = ::open(QFile::encodeName(fi.absolutePath()).constData(), O_RDONLY);
-    if (dirFd < 0) {
-        qWarning() << "OdometerMilestone: failed to open" << fi.absolutePath() << "for sync";
-        return false;
-    }
-    const bool synced = ::fsync(dirFd) == 0;
-    if (!synced)
-        qWarning() << "OdometerMilestone: fsync failed for" << fi.absolutePath();
-    ::close(dirFd);
-    return synced;
+    if (FileOps::writeFileDurably(path, contents))
+        return true;
+    qWarning() << "OdometerMilestone: failed to write" << path;
+    return false;
 }
 
 // The next milestone strictly above `km`, following milestoneForKm()'s
