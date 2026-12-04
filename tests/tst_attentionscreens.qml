@@ -162,6 +162,14 @@ TestCase {
         {name: "error-long-only", main: {kind: "error", priority: 0, title: longTitle, body: longBody},
          companion: {}, queuedCounts: allCounts}
     ]
+    // waitForRendering() returns early only when a new frame is swapped. On a
+    // scene that is already up to date it sits out its whole 5 s timeout, so
+    // ask for a frame first.
+    function waitForFrame(item) {
+        item.Window.window.update()
+        verify(waitForRendering(item), "no frame was rendered")
+    }
+
     function init() {
         notificationService.presentation = ({})
         notificationService.telemetryTrustLost = false
@@ -292,12 +300,12 @@ TestCase {
         engineStore.speed = Math.max(0, data.speed)
         speedometer.animatedSpeed = Math.max(0, data.speed)
         notificationService.telemetryTrustLost = data.speed < 0
-        waitForRendering(screen)
+        waitForFrame(screen)
         const bounds = paintedGlyphBounds(digits, screen)
         const reference = grabImage(screen)
         for (const state of states) {
             notificationService.presentation = state
-            waitForRendering(screen)
+            waitForFrame(screen)
             const bodyHeight = 480 - 40 - screen.bottomBarHeight
             compare(speedometer.width, 480)
             compare(speedometer.height, bodyHeight)
@@ -352,7 +360,7 @@ TestCase {
             mapService.vehicleOffsetY = offset
             for (const state of states) {
                 notificationService.presentation = state
-                waitForRendering(screen)
+                waitForFrame(screen)
                 compare(viewport.width, 480)
                 compare(viewport.height, 480 - 40 - screen.bottomBarHeight)
                 compare(viewport.mapToItem(screen, 0, 0).y, 40)
@@ -402,7 +410,7 @@ TestCase {
         harness.notifications.surface = data.map ? "map" : "cluster"
         harness.park()
         verify(harness.vehicle.isParked())
-        waitForRendering(screen)
+        waitForFrame(screen)
         const overlay = findChild(screen, data.map ? "mapAttention" : "clusterAttention")
         const bounds = data.map ? null : paintedGlyphBounds(findChild(screen, "speedometerDigits"), screen)
         const reference = grabImage(screen)
@@ -411,7 +419,7 @@ TestCase {
             harness.approach()
         }
         harness.mapUpdate(true)
-        waitForRendering(screen)
+        waitForFrame(screen)
         const card = findChild(screen, data.nav ? "attentionCompanionNotification" : "attentionMainCard")
         verify(card !== null && card.visible)
         compare(card.entry.id, "map-update")
@@ -422,7 +430,7 @@ TestCase {
         harness.advance(4999)
         compare(card.entry.id, "map-update")
         harness.advance(1)
-        waitForRendering(screen)
+        waitForFrame(screen)
         verify(harness.notifications.mapUpdateAvailable)
         compare(overlay.hasCompanion, false)
         if (data.nav)
@@ -440,14 +448,14 @@ TestCase {
         compare(overlay.main.id === "map-update", false)
         harness.mapUpdate(false)
         harness.mapUpdate(true)
-        waitForRendering(screen)
+        waitForFrame(screen)
         compare((data.nav ? overlay.companion : overlay.main).id, "map-update")
         harness.ride()
-        waitForRendering(screen)
+        waitForFrame(screen)
         compare(overlay.hasCompanion, false)
         compare(overlay.main.id === "map-update", false)
         harness.park()
-        waitForRendering(screen)
+        waitForFrame(screen)
         compare(overlay.hasCompanion, false)
         compare(overlay.main.id === "map-update", false)
         verify(harness.notifications.mapUpdateAvailable)
@@ -470,7 +478,7 @@ TestCase {
         themeStore.backgroundColor = data.dark ? "black" : "white"
         const screen = useNative()
         harness.translations.setLanguage(data.language)
-        waitForRendering(screen)
+        waitForFrame(screen)
         const overlay = findChild(screen, "clusterAttention")
         const bounds = paintedGlyphBounds(findChild(screen, "speedometerDigits"), screen)
         const reference = grabImage(screen)
@@ -489,7 +497,7 @@ TestCase {
                     harness.notifications.publishCondition(kind + i, "test", "Queued " + kind, "",
                         kind === "warning" ? 2 : kind === "success" ? 3 : kind === "info" ? 4 : 5, kind)
         }
-        waitForRendering(screen)
+        waitForFrame(screen)
         const card = findChild(screen, "attentionMainCard")
         const title = findChild(card, "notificationTitle")
         const viewport = findChild(card, "notificationTextViewport")
@@ -529,7 +537,7 @@ TestCase {
         themeStore.isDark = data.dark
         themeStore.backgroundColor = data.dark ? "black" : "white"
         const screen = useNative()
-        waitForRendering(screen)
+        waitForFrame(screen)
         const overlay = findChild(screen, "clusterAttention")
         const bounds = paintedGlyphBounds(findChild(screen, "speedometerDigits"), screen)
         const reference = grabImage(screen)
@@ -540,7 +548,7 @@ TestCase {
         compare(bodyString.length, 512)
         verify(harness.receive(JSON.stringify({id: "long", title: titleString, body: bodyString,
             severity: data.severity, ttl_ms: 60000})))
-        waitForRendering(screen)
+        waitForFrame(screen)
         const card = findChild(screen, data.severity === "warning" ? "attentionMainCard" : "attentionCompanionNotification")
         const content = findChild(card, "notificationTextContent")
         const viewport = findChild(card, "notificationTextViewport")
@@ -568,7 +576,7 @@ TestCase {
         const screen = useNative()
         verify(harness.receive(JSON.stringify({id: "short", title: "W".repeat(120),
             body: "W".repeat(512), severity: "warning", ttl_ms: 1000})))
-        waitForRendering(screen)
+        waitForFrame(screen)
         const card = findChild(screen, "attentionMainCard")
         verify(card.overflowDistance > 0)
         compare(findChild(card, "notificationTitle").text.length, 120)
@@ -577,7 +585,7 @@ TestCase {
         verify(card.visible)
         harness.advance(1)
         compare(harness.notifications.presentation.main, {})
-        waitForRendering(screen)
+        waitForFrame(screen)
         compare(findChild(screen, "attentionMainRenderer").active, false)
     }
 
@@ -588,11 +596,11 @@ TestCase {
         themeStore.isDark = data.dark
         themeStore.backgroundColor = data.dark ? "black" : "white"
         const screen = createTemporaryObject(clusterComponent, this)
-        waitForRendering(screen)
+        waitForFrame(screen)
         const background = grabImage(screen)
         for (const type of [2, 3, 17, 18]) {
             notificationService.presentation = {main: Object.assign({}, navigation, {maneuverType: type})}
-            waitForRendering(screen)
+            waitForFrame(screen)
             const widget = findChild(screen, "attentionTurnByTurn")
             verify(!maneuverPainted(screen, background, widget), "Background alone is not a maneuver")
             capture(screen, "maneuver-ink-" + type + "-" + data.tag)
@@ -614,7 +622,7 @@ TestCase {
                         ? {main: {kind: "warning", priority: 2, title: "Warning"}, companion: nav}
                         : {main: nav, companion: mode === "secondary"
                            ? {kind: "success", priority: 3, title: "Download complete"} : {}}
-                    waitForRendering(screen)
+                    waitForFrame(screen)
                     const widget = findChild(screen, mode === "companion" ? "attentionCompanion" : "attentionTurnByTurn")
                     const box = findChild(widget, "maneuverIconBox")
                     compare(box.isRoundabout, status === 2 && type >= 17)
@@ -639,7 +647,7 @@ TestCase {
         harness.approach()
         harness.toasts.showInfo("Trip updated")
         harness.toasts.showSuccess("Download complete")
-        waitForRendering(screen)
+        waitForFrame(screen)
         compare(harness.notifications.presentation.main.kind, "nav")
         const secondary = findChild(screen, "attentionCompanionNotification")
         verify(secondary.visible)
@@ -666,7 +674,7 @@ TestCase {
         compare(nativeEventCues.count, 2)
         compare(legacyToastCues.count, 0)
         harness.toasts.showWarning("Warning")
-        waitForRendering(screen)
+        waitForFrame(screen)
         compare(findChild(screen, "queuedCount_success").count, 1)
         capture(screen, "harness-toast-success-queued-" + data.tag)
         harness.advance(2999)
@@ -683,7 +691,7 @@ TestCase {
         compare(harness.navigation.status, 2)
         verify(harness.receive(JSON.stringify({id: "a", title: "Trip updated", severity: "info"})))
         verify(harness.receive(JSON.stringify({id: "b", title: "Phone connected", severity: "info"})))
-        waitForRendering(screen)
+        waitForFrame(screen)
         const tbt = findChild(screen, "attentionTurnByTurn")
         verify(tbt.visible)
         let secondary = findChild(screen, "attentionCompanionNotification")
@@ -698,12 +706,12 @@ TestCase {
         harness.advance(1)
         compare(findChild(secondary, "notificationTitle").text, "Phone connected")
         verify(harness.receive(JSON.stringify({id: "done", title: "Download complete", severity: "success"})))
-        waitForRendering(screen)
+        waitForFrame(screen)
         compare(findChild(secondary, "notificationTitle").text, "Download complete")
         compare(findChild(tbt, "queuedCount_info").count, 2)
         capture(screen, "harness-navigation-success")
         verify(harness.receive(JSON.stringify({id: "error", title: "Stop safely", severity: "error"})))
-        waitForRendering(screen)
+        waitForFrame(screen)
         verify(findChild(screen, "attentionMainCard").visible)
         verify(findChild(screen, "attentionCompanion").visible)
         compare(findChild(findChild(screen, "attentionMainCard"), "queuedCount_success").count, 1)
@@ -711,11 +719,11 @@ TestCase {
         verify(harness.receive(JSON.stringify({id: "error", action: "dismiss"})))
         verify(harness.receive(JSON.stringify({id: "done", action: "dismiss"})))
         harness.advance(5000)
-        waitForRendering(screen)
+        waitForFrame(screen)
         secondary = findChild(screen, "attentionCompanionNotification")
         compare(findChild(secondary, "notificationTitle").text, "Trip updated again")
         harness.advance(2000)
-        waitForRendering(screen)
+        waitForFrame(screen)
         verify(findChild(screen, "attentionTurnByTurn").visible)
         compare(harness.notifications.presentation.companion, {})
         compare(harness.notifications.presentation.queuedCounts, {})
@@ -743,7 +751,7 @@ TestCase {
         screen.mapReady = true
         harness.notifications.publishCondition("navigation-accuracy-wait", "navigation",
                                                harness.translations.navWaitingForAccuracy, "", 4, "info")
-        waitForRendering(screen)
+        waitForFrame(screen)
         verify(!screen.showWaitingForGps)
         const dock = findChild(screen, "mapAttention")
         verify(dock.visible)
@@ -756,24 +764,24 @@ TestCase {
         verify(findChild(screen, "mapVehicleMarker").hasRecentFix === false)
         capture(screen, "accuracy-wait-card-" + data.tag)
         verify(harness.receive(JSON.stringify({id: "critical", title: "Stop safely", severity: "error"})))
-        waitForRendering(screen)
+        waitForFrame(screen)
         compare(findChild(dock, "notificationTitle").text, "Stop safely")
         compare(harness.notifications.presentation.queuedCounts.info, 1)
         verify(blinkers.y >= dock.y + dock.height)
         capture(screen, "accuracy-wait-critical-" + data.tag)
         verify(harness.receive(JSON.stringify({id: "critical", action: "dismiss"})))
-        waitForRendering(screen)
+        waitForFrame(screen)
         compare(findChild(dock, "notificationTitle").text, harness.translations.navWaitingForAccuracy)
         verify(harness.receive(JSON.stringify({id: "success", title: "Trip updated", severity: "success"})))
-        waitForRendering(screen)
+        waitForFrame(screen)
         compare(findChild(dock, "notificationTitle").text, "Trip updated")
         compare(harness.notifications.presentation.queuedCounts.info, 1)
         verify(harness.receive(JSON.stringify({id: "success", action: "dismiss"})))
         verify(harness.receive(JSON.stringify({id: "info", title: "Phone connected", severity: "info"})))
-        waitForRendering(screen)
+        waitForFrame(screen)
         compare(findChild(dock, "notificationTitle").text, harness.translations.navWaitingForAccuracy)
         harness.advance(5000)
-        waitForRendering(screen)
+        waitForFrame(screen)
         compare(findChild(dock, "notificationTitle").text, "Phone connected")
         verify(harness.receive(JSON.stringify({id: "info", action: "dismiss"})))
         screen.mapReady = false
@@ -800,7 +808,7 @@ TestCase {
         tryCompare(harness.navigation, "status", 6)
         harness.notifications.publishCondition("navigation-accuracy-wait", "navigation",
                                                harness.translations.navWaitingForAccuracy, "", 4, "info")
-        waitForRendering(screen)
+        waitForFrame(screen)
         const dock = findChild(screen, "clusterAttention")
         verify(dock.visible)
         compare(findChild(dock, "notificationTitle").text, harness.translations.navWaitingForAccuracy)
@@ -831,7 +839,7 @@ TestCase {
             screen.navStatus = Qt.binding(function() { return harness.navigation.status })
             verify(screen.showWaitingForGps)
         }
-        waitForRendering(screen)
+        waitForFrame(screen)
         const dock = findChild(screen, data.surface === "map" ? "mapAttention" : "clusterAttention")
         verify(!dock.visible)
         compare(dock.height, 0)
@@ -839,13 +847,13 @@ TestCase {
         capture(screen, "waiting-for-position-" + data.tag)
 
         verify(harness.receive(JSON.stringify({id: "info", title: "Phone connected", severity: "info"})))
-        waitForRendering(screen)
+        waitForFrame(screen)
         verify(dock.visible)
         compare(findChild(dock, "notificationTitle").text, "Phone connected")
         verify(findChild(dock, "attentionTurnByTurn") === null)
         verify(findChild(dock, "attentionCompanion") === null)
         verify(harness.receive(JSON.stringify({id: "info", action: "dismiss"})))
-        waitForRendering(screen)
+        waitForFrame(screen)
         verify(!dock.visible)
         compare(dock.height, 0)
 
@@ -864,7 +872,7 @@ TestCase {
         harness.calculate()
         tryCompare(harness.navigation, "status", 1)
         verify(harness.receive(JSON.stringify({id: "loading-info", title: "Trip updated", severity: "info"})))
-        waitForRendering(screen)
+        waitForFrame(screen)
         const tbt = findChild(screen, "attentionTurnByTurn")
         verify(tbt.visible)
         verify(findChild(tbt, "navigationLoadingIndicator").running)
@@ -875,7 +883,7 @@ TestCase {
         compare(harness.arrivalEvents, 0)
         wait(200) // Capture the loading indicator after its entrance animation.
         compare(harness.navigation.status, 1)
-        waitForRendering(screen)
+        waitForFrame(screen)
         capture(screen, "harness-calculating-route")
         harness.navigation.clearNavigation()
     }
@@ -900,7 +908,7 @@ TestCase {
         harness.approach()
         compare(harness.navigation.status, 2)
         harness.arrive()
-        waitForRendering(screen)
+        waitForFrame(screen)
         compare(harness.navigation.status, 4)
         compare(harness.navigation.currentManeuverType, data.type)
         let tbt = findChild(screen, "attentionTurnByTurn")
@@ -913,18 +921,18 @@ TestCase {
         compare(findChild(secondary, "notificationTitle").text, "You have arrived")
         capture(screen, "harness-arrival-" + data.tag)
         harness.translations.setLanguage("de")
-        waitForRendering(screen)
+        waitForFrame(screen)
         const german = data.type === 21 ? "Dein Ziel ist auf der rechten Seite"
                      : data.type === 22 ? "Dein Ziel ist auf der linken Seite" : "Dein Ziel ist hier"
         compare(findChild(tbt, "maneuverInstruction").text, german)
         harness.notifications.publishCondition("test-warning", "test", "Warning", "", 2, "warning")
-        waitForRendering(screen)
+        waitForFrame(screen)
         const compact = findChild(screen, "attentionCompanion")
         compare(findChild(compact, "maneuverIconBox").mType, data.type)
         compare(findChild(compact, "maneuverInstruction").text, german)
         harness.notifications.resolveCondition("test-warning")
         harness.translations.setLanguage("en")
-        waitForRendering(screen)
+        waitForFrame(screen)
         tbt = findChild(screen, "attentionTurnByTurn")
         secondary = findChild(screen, "attentionCompanionNotification")
         harness.arrive()

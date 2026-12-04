@@ -34,6 +34,14 @@ TestCase {
     }
     UnifiedAttentionDock { id: dock; width: 480; service: service }
 
+    // waitForRendering() returns early only when a new frame is swapped. On a
+    // scene that is already up to date it sits out its whole 5 s timeout, so
+    // ask for a frame first.
+    function waitForFrame(item) {
+        item.Window.window.update()
+        verify(waitForRendering(item), "no frame was rendered")
+    }
+
     function init() {
         dock.isDark = true
         mapService.routeOverviewActive = false
@@ -44,7 +52,7 @@ TestCase {
 
     function show(main, companion, criticalCount) {
         service.presentation = ({main: main, companion: companion || {}, criticalCount: criticalCount || 0})
-        waitForRendering(dock)
+        waitForFrame(dock)
     }
 
     function fits(item, container) {
@@ -390,7 +398,7 @@ TestCase {
                 title: "Battery 0: Multiple Critical Issues", body: "Stop safely and check the battery"},
                 companion: {kind: "nav", status: 2, maneuverType: 5, distance: 80, instruction: "Turn right"},
                 queuedCounts: values}
-            waitForRendering(dock)
+            waitForFrame(dock)
             const card = findChild(dock, "attentionMainCard")
             const counts = findChild(card, "queuedNotificationCounts")
             const title = findChild(card, "notificationTitle")
@@ -485,7 +493,7 @@ TestCase {
         fits(title, card)
         fits(body, card)
         service.presentation = ({})
-        waitForRendering(dock)
+        waitForFrame(dock)
         compare(findChild(dock, "attentionMainRenderer").active, false)
         dock.visible = Qt.binding(function() { return dock.hasMain })
     }

@@ -55,6 +55,14 @@ TestCase {
     Component { id: hibernationComponent; ManualHibernationOverlay {} }
     Component { id: shutdownComponent; ShutdownOverlay { width: 480; height: 480 } }
 
+    // waitForRendering() returns early only when a new frame is swapped. On a
+    // scene that is already up to date it sits out its whole 5 s timeout, so
+    // ask for a frame first.
+    function waitForFrame(item) {
+        item.Window.window.update()
+        verify(waitForRendering(item), "no frame was rendered")
+    }
+
     function init() {
         vehicleStore.state = 4
         vehicleStore.brakeLeft = 1
@@ -75,7 +83,7 @@ TestCase {
         return view
     }
     function capture(view, name) {
-        waitForRendering(view)
+        waitForFrame(view)
         if (typeof captureDirectory !== "undefined" && captureDirectory.length > 0)
             grabImage(view).save(captureDirectory + "/lifecycle-" + name + ".png")
     }
