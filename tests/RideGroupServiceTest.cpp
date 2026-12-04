@@ -323,6 +323,66 @@ private slots:
     }
     QCOMPARE(recipients, 6);
   }
+  void clearRevokesOnlyTheGrantItNames() {
+    Repository repo;
+    repo.set("settings", "ride-group.enabled", "true");
+    QTemporaryDir root;
+    RideGroupService service(
+        &repo, nullptr, std::make_shared<RideGroupJournal>(root.path(), false));
+    QTRY_VERIFY(!service.busy());
+    service.enableSharing();
+    QTRY_VERIFY(!service.busy());
+    auto grant = fixture("control-grant.json");
+    auto point = fixture("peer-position.json");
+    int seq = 12;
+    const auto grantWithPeer = [&] {
+      sendGrant(service, repo, grant);
+      double now = QDateTime::currentMSecsSinceEpoch();
+      point["seq"] = seq++;
+      point["captured_at_ms"] = now - 100 + seq;
+      point["received_at_ms"] = now;
+      point["server_time_ms"] = now;
+      point["transport_epoch"] = grant["transport_epoch"];
+      point["stream_id"] = grant["stream_id"];
+      service.receive(
+          "ride-group:peers",
+          QString::fromUtf8(QJsonDocument(point).toJson(QJsonDocument::Compact)));
+    };
+    grantWithPeer();
+    QCOMPARE(service.peerCount(), 1);
+    send(service, fixture("control-status.json"));
+    QCOMPARE(service.peerCount(), 1);
+    auto clear = grant;
+    clear["action"] = "clear";
+    clear["lease_ttl_ms"] = 0;
+    clear["cadence_ms"] = QJsonValue(QJsonValue::Null);
+    clear["peers"] = QJsonArray{};
+    const auto ignored = [&](const char *key, QJsonValue value) {
+      auto stale = clear;
+      stale[key] = value;
+      send(service, stale);
+      return service.peerCount() == 1;
+    };
+    QVERIFY(ignored("revision", 3));
+    QVERIFY(ignored("transport_epoch", 5));
+    QVERIFY(ignored("consent_generation", 7));
+    QVERIFY(ignored("stream_id", id(70)));
+    QVERIFY(ignored("session_id", id(71)));
+    QVERIFY(ignored("member_id", id(72)));
+    QVERIFY(ignored("connection_nonce", id(73)));
+    send(service, clear);
+    QCOMPARE(service.peerCount(), 0);
+    grant["transport_epoch"] = 7;
+    grant["stream_id"] = id(74);
+    grantWithPeer();
+    QCOMPARE(service.peerCount(), 1);
+    QVERIFY(ignored("stream_id", id(74)));
+    clear["transport_epoch"] = 8;
+    clear["stream_id"] = id(75);
+    clear["revision"] = 5;
+    send(service, clear);
+    QCOMPARE(service.peerCount(), 0);
+  }
   void activityIsNotRepeatedByHashPollsOrVisibilityRefresh() {
     Repository repo;
     repo.set("settings", "ride-group.enabled", "true");

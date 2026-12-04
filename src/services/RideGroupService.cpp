@@ -499,8 +499,19 @@ void RideGroupService::control(const QJsonObject &value) {
     return;
   QString action = value["action"].toString();
   if (action != "grant") {
-    if ((action == "clear" || action == "status") &&
-        m_grant["connection_nonce"] == value["connection_nonce"])
+    // A no-session status never clears. A clear revokes only the grant it
+    // names or a newer epoch of it, matching the adapters' own clear check.
+    if (action == "clear" && !m_grant.isEmpty() &&
+        value["connection_nonce"] == m_grant["connection_nonce"] &&
+        value["session_id"] == m_grant["session_id"] &&
+        value["member_id"] == m_grant["member_id"] &&
+        value["revision"].toDouble() >= m_grant["revision"].toDouble() &&
+        value["transport_epoch"].toDouble() >=
+            m_grant["transport_epoch"].toDouble() &&
+        value["consent_generation"].toDouble() >=
+            m_grant["consent_generation"].toDouble() &&
+        (value["transport_epoch"] != m_grant["transport_epoch"] ||
+         value["stream_id"] == m_grant["stream_id"]))
       clearLive();
     return;
   }
