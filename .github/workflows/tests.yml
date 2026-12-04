@@ -35,7 +35,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build pkg-config \
+            build-essential cmake ninja-build pkg-config ccache \
             libhiredis-dev libzstd-dev zlib1g-dev \
             libgl1-mesa-dev libglx-dev libegl-dev libgles-dev \
             libfontconfig1 libxkbcommon-x11-0 libxcb-cursor0 \
@@ -48,10 +48,28 @@ jobs:
       # Qt is pinned rather than taken from the runner's apt. The QML tests
       # compare rendered glyph pixels and layout, and 18 of them fail on
       # Debian/Ubuntu's Qt 6.8 while passing here; the DBC image is 6.9.x.
+      - name: Restore Qt 6.9.3
+        id: qt
+        uses: actions/cache@v6
+        with:
+          path: ~/Qt
+          key: qt-6.9.3-linux_gcc_64-qtmultimedia
+
       - name: Install Qt 6.9.3
+        if: steps.qt.outputs.cache-hit != 'true'
         run: |
           pip install aqtinstall
           aqt install-qt linux desktop 6.9.3 linux_gcc_64 -m qtmultimedia -O "$HOME/Qt"
+
+      # Compiler output is reused across runs. Only main saves it, so branch
+      # and tag builds start from the last main build without filling the
+      # repository's cache quota.
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ github.sha }}
+          restore-keys: ccache-
 
       # No QMapLibre on the runner; map-widget tests are not registered in this
       # reduced build. Real rendering is verified on the device (see TESTING.md).
@@ -62,10 +80,24 @@ jobs:
             -DDESKTOP_MODE=ON \
             -DSCOOTUI_ALLOW_MISSING_QMAPLIBRE=ON \
             -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_PREFIX_PATH="$HOME/Qt/6.9.3/gcc_64"
 
       - name: Build
-        run: cmake --build build -j"$(nproc)"
+        env:
+          CCACHE_COMPILERCHECK: content
+          CCACHE_MAXSIZE: 1G
+        run: |
+          ccache --zero-stats
+          cmake --build build -j"$(nproc)"
+          ccache --show-stats
+
+      - name: Save compiler cache
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ github.sha }}
 
       - name: Test
         env:
