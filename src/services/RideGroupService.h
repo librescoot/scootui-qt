@@ -90,7 +90,8 @@ private:
   QHash<QString, qint64> m_retiredScopes;
   double m_sequence = 0, m_revisionFloor = 0, m_epochFloor = 0,
          m_generationFloor = 0;
-  qint64 m_grantDeadline = 0, m_lastVisibleAt = -10000;
+  qint64 m_grantDeadline = 0, m_lastVisibleAt = -10000, m_activityAt = -10000;
+  bool m_activityActive = false;
   quint64 m_ioEpoch = 0;
   bool m_reloadWanted = false;
   bool m_enabled = false, m_ready = false, m_veto = true, m_busy = false,

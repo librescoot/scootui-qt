@@ -325,6 +325,11 @@ void RideGroupService::heartbeat() {
     active = active && application->applicationState() == Qt::ApplicationActive;
   if (m_grantDeadline <= m_clock.elapsed() && !m_grant.isEmpty())
     clearLive();
+  // Vehicle hash polls and the map's visibility refresh also land here.
+  // Unchanged activity is repeated at most every three seconds; a change
+  // between active and inactive is published at once.
+  if (active == m_activityActive && m_clock.elapsed() - m_activityAt < 3000)
+    return;
   QJsonObject message{
       {"v", 2},
       {"type", "ride_group_activity"},
@@ -350,6 +355,8 @@ void RideGroupService::heartbeat() {
   } else {
     clearLive();
   }
+  m_activityActive = active;
+  m_activityAt = m_clock.elapsed();
   publishLive(message, true);
 }
 void RideGroupService::clearLive() {

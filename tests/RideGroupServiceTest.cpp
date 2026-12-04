@@ -323,6 +323,42 @@ private slots:
     }
     QCOMPARE(recipients, 6);
   }
+  void activityIsNotRepeatedByHashPollsOrVisibilityRefresh() {
+    Repository repo;
+    repo.set("settings", "ride-group.enabled", "true");
+    QTemporaryDir root;
+    RideGroupService service(
+        &repo, nullptr, std::make_shared<RideGroupJournal>(root.path(), false));
+    QTRY_VERIFY(!service.busy());
+    service.enableSharing();
+    QTRY_VERIFY(!service.busy());
+    service.setMapVisible(true);
+    const auto activities = [&] {
+      int count = 0;
+      for (const auto &m : repo.messages)
+        if (m["type"] == "ride_group_activity")
+          ++count;
+      return count;
+    };
+    QVERIFY(repo.messages.last()["active"].toBool());
+    const int before = activities();
+    for (int i = 0; i < 5; ++i) {
+      repo.requestAll("vehicle");
+      service.setMapVisible(true);
+    }
+    QCOMPARE(activities(), before);
+    service.setMapVisible(false);
+    QCOMPARE(activities(), before + 1);
+    QVERIFY(!repo.messages.last()["active"].toBool());
+    repo.requestAll("vehicle");
+    QCOMPARE(activities(), before + 1);
+    repo.set("vehicle", "state", "stand-by");
+    service.setMapVisible(true);
+    QCOMPARE(activities(), before + 1);
+    repo.set("vehicle", "state", "parked");
+    QCOMPARE(activities(), before + 2);
+    QVERIFY(repo.messages.last()["active"].toBool());
+  }
   void defaultOffDoesNotCreateStorage() {
     Repository repo;
     QTemporaryDir root;
