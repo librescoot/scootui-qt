@@ -1,5 +1,6 @@
 #include "services/RideGroupService.h"
 #include "repositories/InMemoryMdbRepository.h"
+#include "services/RideGroupJson.h"
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -8,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTemporaryDir>
+#include <QCryptographicHash>
 #include <QUuid>
 #include <QtTest>
 #include <cmath>
@@ -613,6 +615,109 @@ private slots:
     QVERIFY(!accepted(now + hour + 20, now + hour + 2500));
     QVERIFY(!accepted(now + hour + 30, now + hour + 30 - 10001));
     QVERIFY(accepted(now + hour + 40, now + hour + 1600));
+  }
+  void sharedV2Fixtures() {
+    const QString dir = QFINDTESTDATA("data/ride-group/v2/");
+    QFile manifest(dir + "SHA256SUMS");
+    QVERIFY(manifest.open(QIODevice::ReadOnly));
+    int verified = 0;
+    for (const auto &line : QString::fromUtf8(manifest.readAll()).split('\n')) {
+      const auto parts = line.split("  ");
+      if (parts.size() != 2)
+        continue;
+      QFile file(dir + parts[1]);
+      QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(parts[1]));
+      QCOMPARE(QString::fromLatin1(QCryptographicHash::hash(
+                                       file.readAll(), QCryptographicHash::Sha256)
+                                       .toHex()),
+               parts[0]);
+      ++verified;
+    }
+    QVERIFY(verified >= 60);
+    const auto bytes = [&](const QString &name) {
+      QFile file(dir + name);
+      if (!file.open(QIODevice::ReadOnly))
+        qFatal("fixture unavailable");
+      return file.readAll();
+    };
+    QJsonObject parsed;
+    for (const auto *name :
+         {"invalid-duplicate-top-level.json", "invalid-duplicate-nested-peer.json",
+          "invalid-float-version.json", "invalid-unpaired-surrogate.json"})
+      QVERIFY2(!RideGroupJson::parse(bytes(name), parsed), name);
+    for (const auto *name : {"local-stop-idle.json", "local-stop-preparing.json",
+                             "local-stop-prepared.json", "local-stop-confirmed.json",
+                             "local-stop-uncertain.json",
+                             "local-stop-uncertain-fence-only.json",
+                             "local-stop-uncertain-provisional.json"})
+      QVERIFY2(localStopValid(fixture(name)), name);
+    for (const auto *name : {"invalid-local-stop-unblocked.json",
+                             "invalid-local-stop-provisional-id.json"})
+      QVERIFY2(!localStopValid(fixture(name)), name);
+    const auto activityKeys = fixture("ipc-discovery-activity.json").keys();
+    // Each grant fixture is consumed unchanged except for the live challenge.
+    // The peer fixture keeps its own server timestamps.
+    for (const auto *name :
+         {"control-grant.json", "control-canonical-strings.json",
+          "control-unicode-escaped.json", "control-grant-max-empty.json",
+          "control-grant-max-label-fit.json", "invalid-control-extra.json"}) {
+      Repository repo;
+      repo.set("settings", "ride-group.enabled", "true");
+      QTemporaryDir root;
+      RideGroupService service(
+          &repo, nullptr, std::make_shared<RideGroupJournal>(root.path(), false));
+      QTRY_VERIFY(!service.busy());
+      service.enableSharing();
+      QTRY_VERIFY(!service.busy());
+      const auto grant = fixture(name);
+      sendGrant(service, repo, grant);
+      auto point = fixture("peer-position.json");
+      const auto descriptor = grant["peers"].toArray().first().toObject();
+      for (const auto *key : {"session_id", "revision", "transport_epoch", "stream_id"})
+        point[key] = grant[key];
+      point["peer_id"] = descriptor["peer_id"];
+      point["palette_index"] = descriptor["palette_index"];
+      point["label"] = descriptor["label"];
+      const auto deliver = [&](QJsonObject value, const char *channel) {
+        service.receive(channel, QString::fromUtf8(QJsonDocument(value).toJson(
+                                     QJsonDocument::Compact)));
+      };
+      deliver(point, "ride-group:peers");
+      const bool valid = QString(name) != "invalid-control-extra.json";
+      QVERIFY2(service.peerCount() == (valid ? 1 : 0), name);
+      for (const auto &m : repo.messages) {
+        if (m["type"] == "ride_group_activity")
+          QCOMPARE(m.keys(), activityKeys);
+        if (m["type"] == "ride_group_local_stop")
+          QVERIFY2(localStopValid(m),
+                   QJsonDocument(m).toJson(QJsonDocument::Compact).constData());
+      }
+      if (!valid)
+        continue;
+      auto status = fixture("control-status.json");
+      status["challenge"] = repo.messages.last()["challenge"];
+      deliver(status, "ride-group:control");
+      for (const auto *stop : {"control-stop-committed.json", "control-stop-error.json",
+                               "control-stop-superseded.json"})
+        deliver(fixture(stop), "ride-group:control");
+      QVERIFY2(service.peerCount() == 1, name);
+      // A repeated grant for the same challenge still finds it after the status.
+      auto again = grant;
+      again["challenge"] = status["challenge"];
+      deliver(again, "ride-group:control");
+      point["seq"] = point["seq"].toDouble() + 1;
+      point["captured_at_ms"] = point["captured_at_ms"].toDouble() + 1;
+      deliver(point, "ride-group:peers");
+      QVERIFY2(service.peerCount() == 1, name);
+      auto clear = grant;
+      clear["action"] = "clear";
+      clear["challenge"] = status["challenge"];
+      clear["lease_ttl_ms"] = 0;
+      clear["cadence_ms"] = QJsonValue(QJsonValue::Null);
+      clear["peers"] = QJsonArray{};
+      deliver(clear, "ride-group:control");
+      QVERIFY2(service.peerCount() == 0, name);
+    }
   }
   void activityIsNotRepeatedByHashPollsOrVisibilityRefresh() {
     Repository repo;
