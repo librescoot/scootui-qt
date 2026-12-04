@@ -8,7 +8,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTemporaryDir>
+#include <QUuid>
 #include <QtTest>
+#include <cmath>
 
 namespace {
 class Repository : public InMemoryMdbRepository {
@@ -49,6 +51,56 @@ public:
 protected:
   bool checkpoint(WriteStage) override { return !fail; }
 };
+bool safe(const QJsonValue &v, double low) {
+  return v.isDouble() && v.toDouble() == std::floor(v.toDouble()) &&
+         v.toDouble() >= low && v.toDouble() <= 9007199254740991.0;
+}
+bool uuidOrNull(const QJsonValue &v) {
+  return v.isNull() || QUuid::fromString(v.toString()).toString(
+                           QUuid::WithoutBraces) == v.toString();
+}
+// The local-stop state rules of the v2 protocol, as the adapters apply them.
+bool localStopValid(const QJsonObject &m) {
+  const QStringList keys = {"v", "type", "operation_id", "journal_revision",
+                            "phase", "blocked", "expected_generation",
+                            "committed_generation", "challenge"};
+  if (m.size() != keys.size())
+    return false;
+  for (const auto &key : keys)
+    if (!m.contains(key))
+      return false;
+  const auto op = m["operation_id"], expected = m["expected_generation"],
+             committed = m["committed_generation"];
+  const auto revision = m["journal_revision"].toDouble();
+  if (m["v"] != 2 || m["type"] != "ride_group_local_stop" ||
+      !m["blocked"].isBool() || !safe(m["journal_revision"], 0) ||
+      !uuidOrNull(op) || m["challenge"].isNull() ||
+      !uuidOrNull(m["challenge"]) ||
+      !(expected.isNull() || safe(expected, 0)) ||
+      !(committed.isNull() || safe(committed, 0)))
+    return false;
+  const bool blocked = m["blocked"].toBool();
+  const bool advancing = !expected.isNull() && !committed.isNull() &&
+                         committed.toDouble() > expected.toDouble();
+  const auto phase = m["phase"].toString();
+  if (phase == "idle")
+    return !blocked && op.isNull() && expected.isNull() && committed.isNull() &&
+           revision > 0;
+  if (phase == "preparing")
+    return blocked && !op.isNull() && expected.isNull() && committed.isNull() &&
+           revision > 0;
+  if (phase == "prepared")
+    return blocked && !op.isNull() && !expected.isNull() &&
+           committed.isNull() && revision > 0;
+  if (phase == "confirmed")
+    return blocked && !op.isNull() && advancing && revision > 0;
+  if (phase == "uncertain")
+    return blocked &&
+           (revision > 0 ? committed.isNull() || advancing
+                         : op.isNull() && expected.isNull() &&
+                               committed.isNull());
+  return false;
+}
 QString id(int n) {
   return QString("00000000-0000-4000-8000-%1").arg(n, 12, 10, QChar('0'));
 }
@@ -485,6 +537,40 @@ private slots:
       QVERIFY2(sent[i] - sent[i - 1] <= 3300,
                qPrintable(QString::number(sent[i] - sent[i - 1])));
     }
+  }
+  void vetoedIdleStateConforms() {
+    Repository repo;
+    repo.set("settings", "ride-group.enabled", "true");
+    QTemporaryDir root;
+    {
+      auto journal = std::make_shared<RideGroupJournal>(root.path(), false);
+      QVERIFY(journal->load().ok);
+      QVERIFY(journal->save({{"format", 1},
+                             {"revision", 1},
+                             {"blocked", false},
+                             {"operation_id", QJsonValue(QJsonValue::Null)},
+                             {"phase", "idle"},
+                             {"expected_generation", QJsonValue(QJsonValue::Null)},
+                             {"committed_generation", QJsonValue(QJsonValue::Null)}}));
+    }
+    QFile record(root.path() + "/scootui/ride-group/stop.json");
+    QVERIFY(record.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    record.write("{\"format\":1,\"revision\":9007199254740991,\"blocked\":false,"
+                 "\"operation_id\":null,\"phase\":\"idle\","
+                 "\"expected_generation\":null,\"committed_generation\":null}");
+    record.close();
+    RideGroupService service(
+        &repo, nullptr, std::make_shared<RideGroupJournal>(root.path(), false));
+    QTRY_VERIFY(!service.busy() && service.storageAvailable());
+    QVERIFY(!service.blocked());
+    service.stopSharing();
+    QVERIFY(service.blocked());
+    send(service, probe("mqtt", 10));
+    const auto state = lastState(repo);
+    QCOMPARE(state["challenge"].toString(), id(10));
+    QVERIFY2(localStopValid(state),
+             QJsonDocument(state).toJson(QJsonDocument::Compact).constData());
+    QVERIFY(state["blocked"].toBool());
   }
   void activityIsNotRepeatedByHashPollsOrVisibilityRefresh() {
     Repository repo;

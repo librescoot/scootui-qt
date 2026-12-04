@@ -175,8 +175,7 @@ void RideGroupService::reload() {
               m_retryDelay = 1000;
               if (m_stopWanted)
                 stopSharing();
-              else
-                publishState();
+              publishState();
             } else if (epoch == m_ioEpoch)
               retryLater();
             emit changed();
@@ -299,12 +298,16 @@ void RideGroupService::publishState(QString challenge) {
     challenge = uuid();
   bool provisional = !m_ready || m_busy || m_record.isEmpty() ||
                      (m_record["phase"] == "preparing" && !m_intent);
+  // Idle is always unblocked on the wire. A local veto over an idle record is
+  // reported as uncertain with the record's revision and no operation.
+  bool vetoedIdle = !provisional && m_record["phase"] == "idle" && blocked();
   QJsonObject message{
       {"v", 2},
       {"type", "ride_group_local_stop"},
       {"operation_id", provisional ? null() : m_record["operation_id"]},
       {"journal_revision", provisional ? QJsonValue(0) : m_record["revision"]},
-      {"phase", provisional ? QJsonValue("uncertain") : m_record["phase"]},
+      {"phase", provisional || vetoedIdle ? QJsonValue("uncertain")
+                                          : m_record["phase"]},
       {"blocked", provisional || blocked()},
       {"expected_generation",
        provisional ? null() : m_record["expected_generation"]},
