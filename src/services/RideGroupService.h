@@ -68,6 +68,7 @@ private:
   void publishLive(const QJsonObject &message, bool activity = false);
   void heartbeat();
   void clearLive();
+  void retryLater();
   void control(const QJsonObject &message);
   void peer(const QJsonObject &message);
   void probe(const QJsonObject &message);
@@ -80,7 +81,8 @@ private:
   QHash<QString, qint64> m_activityChallenges;
   QHash<QString, Peer> m_peers;
   QList<quint64> m_subscriptions;
-  QTimer m_heartbeat, m_animation;
+  QTimer m_heartbeat, m_animation, m_retry;
+  int m_retryDelay = 1000;
   QElapsedTimer m_clock;
   std::shared_ptr<std::atomic<quint64>> m_publicationEpoch =
       std::make_shared<std::atomic<quint64>>(0);
@@ -93,7 +95,7 @@ private:
   qint64 m_grantDeadline = 0, m_lastVisibleAt = -10000, m_activityAt = -10000;
   bool m_activityActive = false;
   quint64 m_ioEpoch = 0;
-  bool m_reloadWanted = false;
+  bool m_reloadWanted = false, m_stopWanted = false;
   bool m_enabled = false, m_ready = false, m_veto = true, m_busy = false,
        m_intent = false, m_mapVisible = false, m_link = false;
 };

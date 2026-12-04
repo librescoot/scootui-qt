@@ -112,6 +112,11 @@ RideGroupService::RideGroupService(MdbRepository *repo, QObject *parent,
   m_heartbeat.setInterval(3000);
   connect(&m_heartbeat, &QTimer::timeout, this, &RideGroupService::heartbeat);
   m_heartbeat.start();
+  m_retry.setSingleShot(true);
+  connect(&m_retry, &QTimer::timeout, this, [this] {
+    if (!m_ready && m_link && m_enabled)
+      reload();
+  });
   m_animation.setInterval(50);
   connect(&m_animation, &QTimer::timeout, this, [this] {
     if (m_clock.elapsed() >= m_grantDeadline && !m_grant.isEmpty())
@@ -165,8 +170,14 @@ void RideGroupService::reload() {
               m_record = loaded.record;
               m_ready = true;
               m_veto = loaded.missing || loaded.record["blocked"].toBool(true);
-              publishState();
-            }
+              m_retry.stop();
+              m_retryDelay = 1000;
+              if (m_stopWanted)
+                stopSharing();
+              else
+                publishState();
+            } else if (epoch == m_ioEpoch)
+              retryLater();
             emit changed();
             if (m_reloadWanted) {
               m_reloadWanted = false;
@@ -205,14 +216,23 @@ void RideGroupService::save(QJsonObject record,
             }
             complete(ok);
             emit changed();
+            if (!ok)
+              retryLater();
             if (m_reloadWanted) {
               m_reloadWanted = false;
               if (m_link && m_enabled)
                 reload();
-            }
+            } else if (m_stopWanted && m_ready && !m_busy)
+              stopSharing();
           });
   watcher->setFuture(
       QtConcurrent::run([journal, record] { return journal->save(record); }));
+}
+void RideGroupService::retryLater() {
+  if (!m_link || !m_enabled || m_retry.isActive())
+    return;
+  m_retry.start(m_retryDelay);
+  m_retryDelay = qMin(m_retryDelay * 2, 60000);
 }
 void RideGroupService::stopSharing() {
   m_veto = true;
@@ -221,11 +241,17 @@ void RideGroupService::stopSharing() {
   clearLive();
   heartbeat();
   emit changed();
-  if (!m_enabled || !m_ready || m_busy)
+  if (!m_enabled)
+    return;
+  // A stop that cannot be saved now is saved once the journal is ready, so a
+  // reload or a running enable cannot lift the veto.
+  m_stopWanted = true;
+  if (!m_ready || m_busy)
     return;
   double revision = m_record.isEmpty() ? 0 : m_record["revision"].toDouble();
   if (revision >= 9007199254740991.0)
     return;
+  m_stopWanted = false;
   QJsonObject record{{"format", 1},
                      {"revision", revision + 1},
                      {"blocked", true},
@@ -234,11 +260,11 @@ void RideGroupService::stopSharing() {
                      {"expected_generation", null()},
                      {"committed_generation", null()}};
   save(record, [this](bool ok) {
-    if (ok) {
+    if (ok)
       m_intent = true;
-      publishState();
-    } else
-      publishState();
+    else
+      m_stopWanted = true;
+    publishState();
   });
 }
 void RideGroupService::enableSharing() {
@@ -255,9 +281,10 @@ void RideGroupService::enableSharing() {
                      {"expected_generation", null()},
                      {"committed_generation", null()}};
   m_intent = false;
+  m_stopWanted = false;
   m_attempts.clear();
   save(record, [this](bool ok) {
-    if (ok) {
+    if (ok && !m_stopWanted) {
       m_veto = false;
       publishState();
       heartbeat();

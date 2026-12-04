@@ -1,7 +1,10 @@
 #include "services/RideGroupService.h"
 #include "repositories/InMemoryMdbRepository.h"
 #include <QDateTime>
+#include <QDir>
 #include <QFile>
+#include <QSignalSpy>
+#include <atomic>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTemporaryDir>
@@ -37,6 +40,14 @@ public:
     publish(p.channel, p.message);
     return true;
   }
+};
+class FaultJournal : public RideGroupJournal {
+public:
+  explicit FaultJournal(const QString &root) : RideGroupJournal(root, false) {}
+  std::atomic<bool> fail{false};
+
+protected:
+  bool checkpoint(WriteStage) override { return !fail; }
 };
 QString id(int n) {
   return QString("00000000-0000-4000-8000-%1").arg(n, 12, 10, QChar('0'));
@@ -382,6 +393,69 @@ private slots:
     clear["revision"] = 5;
     send(service, clear);
     QCOMPARE(service.peerCount(), 0);
+  }
+  void failedStopSaveRecoversWithoutLiftingTheVeto() {
+    Repository repo;
+    repo.set("settings", "ride-group.enabled", "true");
+    QTemporaryDir root;
+    auto journal = std::make_shared<FaultJournal>(root.path());
+    RideGroupService service(&repo, nullptr, journal);
+    QTRY_VERIFY(!service.busy());
+    service.enableSharing();
+    QTRY_VERIFY(!service.busy());
+    QVERIFY(!service.blocked());
+    journal->fail = true;
+    service.stopSharing();
+    QTRY_VERIFY(!service.busy());
+    QVERIFY(!service.storageAvailable());
+    QVERIFY(service.blocked());
+    journal->fail = false;
+    QTRY_VERIFY_WITH_TIMEOUT(
+        service.storageAvailable() && !service.busy() &&
+            service.phase() == "preparing",
+        5000);
+    QVERIFY(service.blocked());
+  }
+  void persistentJournalFailureRetriesWithBackoff() {
+    Repository repo;
+    repo.set("settings", "ride-group.enabled", "true");
+    QTemporaryDir root;
+    QVERIFY(QDir(root.path()).mkpath("scootui/ride-group"));
+    QFile(root.path() + "/scootui").setPermissions(QFile::ReadOwner |
+                                                   QFile::WriteOwner |
+                                                   QFile::ExeOwner);
+    QFile(root.path() + "/scootui/ride-group")
+        .setPermissions(QFile::ReadOwner | QFile::WriteOwner |
+                        QFile::ExeOwner);
+    QFile corrupt(root.path() + "/scootui/ride-group/stop.json");
+    QVERIFY(corrupt.open(QIODevice::WriteOnly));
+    corrupt.write("{");
+    corrupt.close();
+    corrupt.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+    RideGroupService service(
+        &repo, nullptr, std::make_shared<RideGroupJournal>(root.path(), false));
+    QSignalSpy changes(&service, &RideGroupService::changed);
+    QTest::qWait(3500);
+    QVERIFY(!service.storageAvailable());
+    QVERIFY(service.blocked());
+    QVERIFY(changes.count() >= 2);
+    QVERIFY(changes.count() <= 8);
+    QVERIFY(corrupt.remove());
+    QTRY_VERIFY_WITH_TIMEOUT(service.storageAvailable(), 6000);
+    QVERIFY(service.blocked());
+  }
+  void stopDuringEnableSaveWins() {
+    Repository repo;
+    repo.set("settings", "ride-group.enabled", "true");
+    QTemporaryDir root;
+    RideGroupService service(
+        &repo, nullptr, std::make_shared<RideGroupJournal>(root.path(), false));
+    QTRY_VERIFY(!service.busy());
+    service.enableSharing();
+    QVERIFY(service.busy());
+    service.stopSharing();
+    QTRY_VERIFY(!service.busy() && service.phase() == "preparing");
+    QVERIFY(service.blocked());
   }
   void activityIsNotRepeatedByHashPollsOrVisibilityRefresh() {
     Repository repo;
