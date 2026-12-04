@@ -457,6 +457,35 @@ private slots:
     QTRY_VERIFY(!service.busy() && service.phase() == "preparing");
     QVERIFY(service.blocked());
   }
+  void activityRepeatsWithinThreeSecondsOfTheLastFrame() {
+    Repository repo;
+    repo.set("settings", "ride-group.enabled", "true");
+    QTemporaryDir root;
+    RideGroupService service(
+        &repo, nullptr, std::make_shared<RideGroupJournal>(root.path(), false));
+    QTRY_VERIFY(!service.busy());
+    service.enableSharing();
+    QTRY_VERIFY(!service.busy());
+    QTest::qWait(1500);
+    QElapsedTimer clock;
+    clock.start();
+    QList<qint64> sent;
+    auto subscription = repo.subscribe(
+        "ride-group:activity", [&](const QString &, const QString &message) {
+          auto value = QJsonDocument::fromJson(message.toUtf8()).object();
+          if (value["type"] == "ride_group_activity" && value["active"].toBool())
+            sent.append(clock.elapsed());
+        });
+    service.setMapVisible(true);
+    QTRY_VERIFY_WITH_TIMEOUT(sent.size() >= 3, 8000);
+    repo.unsubscribe("ride-group:activity", subscription);
+    for (int i = 1; i < sent.size(); ++i) {
+      QVERIFY2(sent[i] - sent[i - 1] >= 3000,
+               qPrintable(QString::number(sent[i] - sent[i - 1])));
+      QVERIFY2(sent[i] - sent[i - 1] <= 3300,
+               qPrintable(QString::number(sent[i] - sent[i - 1])));
+    }
+  }
   void activityIsNotRepeatedByHashPollsOrVisibilityRefresh() {
     Repository repo;
     repo.set("settings", "ride-group.enabled", "true");

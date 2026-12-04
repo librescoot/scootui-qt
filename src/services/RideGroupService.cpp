@@ -110,6 +110,7 @@ RideGroupService::RideGroupService(MdbRepository *repo, QObject *parent,
   });
   connect(repo, &MdbRepository::dataSeeded, this, &RideGroupService::configure);
   m_heartbeat.setInterval(3000);
+  m_heartbeat.setTimerType(Qt::PreciseTimer);
   connect(&m_heartbeat, &QTimer::timeout, this, &RideGroupService::heartbeat);
   m_heartbeat.start();
   m_retry.setSingleShot(true);
@@ -384,6 +385,9 @@ void RideGroupService::heartbeat() {
   }
   m_activityActive = active;
   m_activityAt = m_clock.elapsed();
+  // The next tick must not land just inside the throttle window and be
+  // skipped, which would stretch the gap to almost six seconds.
+  m_heartbeat.start();
   publishLive(message, true);
 }
 void RideGroupService::clearLive() {
