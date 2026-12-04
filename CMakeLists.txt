@@ -1430,10 +1430,19 @@ if(BUILD_TESTING)
               assets/fonts/subset/Roboto-Medium.ttf
               assets/fonts/subset/MaterialSymbolsOutlined-Filled.ttf
               assets/fonts/subset/ScootUISymbols.ttf)
-    add_test(NAME notification_qml_tests
-        COMMAND notification_qml_test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests -o -,txt)
-    set_tests_properties(notification_qml_tests PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    # One ctest entry per file, so ctest -j runs them side by side: most of
+    # their time is spent waiting on real animations, not on the CPU.
+    file(GLOB NOTIFICATION_QML_TESTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_*.qml")
+    foreach(qml_test ${NOTIFICATION_QML_TESTS})
+        get_filename_component(qml_test_name ${qml_test} NAME_WE)
+        string(REPLACE "tst_" "notification_qml_tests." qml_test_name ${qml_test_name})
+        add_test(NAME ${qml_test_name}
+            COMMAND notification_qml_test -input ${qml_test} -o -,txt)
+        # COST makes ctest start these first; the longest of them sets the
+        # duration of a parallel run.
+        set_tests_properties(${qml_test_name} PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen" COST 100)
+    endforeach()
 
     qt_add_executable(maintenance_screen_test
         tests/MaintenanceScreenTest.cpp
