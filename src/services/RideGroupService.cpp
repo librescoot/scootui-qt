@@ -1,7 +1,6 @@
 #include "RideGroupService.h"
 #include "RideGroupJson.h"
 #include "repositories/MdbRepository.h"
-#include <QDateTime>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QUuid>
@@ -698,7 +697,8 @@ void RideGroupService::peer(const QJsonObject &value) {
     return;
   if (!RideGroupJson::counter(value["received_at_ms"], false) ||
       !RideGroupJson::counter(value["server_time_ms"], false) ||
-      value["received_at_ms"].toDouble() < value["captured_at_ms"].toDouble() ||
+      value["received_at_ms"].toDouble() + 2000 <
+          value["captured_at_ms"].toDouble() ||
       value["server_time_ms"].toDouble() < value["received_at_ms"].toDouble())
     return;
   QString motion = value["motion_source"].toString();
@@ -711,18 +711,17 @@ void RideGroupService::peer(const QJsonObject &value) {
       return;
   } else
     return;
-  double now = QDateTime::currentMSecsSinceEpoch(),
-         captured = value["captured_at_ms"].toDouble();
+  double captured = value["captured_at_ms"].toDouble();
   const auto request =
       m_activityChallenges.constFind(m_grant["challenge"].toString());
   if (request == m_activityChallenges.cend())
     return;
   const auto elapsed = m_clock.elapsed() - request.value();
   const auto remaining = qint64(value["valid_for_ms"].toDouble()) - elapsed;
-  const auto age = qMax(now - captured, value["server_time_ms"].toDouble() +
-                                            elapsed - captured);
-  if (captured > now || elapsed < 0 || age < 0 || age >= 10000 ||
-      remaining <= 0)
+  // Freshness uses only the server clock and the local monotonic clock. The
+  // server admits producer fixes up to two seconds ahead of its own time.
+  const auto age = value["server_time_ms"].toDouble() + elapsed - captured;
+  if (elapsed < 0 || age < -2000 || age >= 10000 || remaining <= 0)
     return;
   double lat = value["lat"].toDouble(), lon = value["lon"].toDouble(),
          accuracy =
@@ -744,7 +743,7 @@ void RideGroupService::peer(const QJsonObject &value) {
   double oldSpeed = std::hypot(i->north, i->east);
   if (oldSpeed * oldSeconds > 50)
     oldSeconds = 50 / oldSpeed;
-  double producerAge = age / 1000.0;
+  double producerAge = qMax(age, 0.0) / 1000.0;
   double nextSeconds = predict ? qMin(producerAge, 3.0) : 0;
   double nextNorth = predict ? north / dt : 0,
          nextEast = predict ? east / dt : 0;

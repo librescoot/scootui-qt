@@ -208,7 +208,12 @@ private slots:
     double now = QDateTime::currentMSecsSinceEpoch();
     point["captured_at_ms"] = now + 100000;
     point["received_at_ms"] = now + 100000;
-    point["server_time_ms"] = now + 100000;
+    point["server_time_ms"] = now;
+    service.receive(
+        "ride-group:peers",
+        QString::fromUtf8(QJsonDocument(point).toJson(QJsonDocument::Compact)));
+    QCOMPARE(service.peerCount(), 0);
+    point["received_at_ms"] = now;
     service.receive(
         "ride-group:peers",
         QString::fromUtf8(QJsonDocument(point).toJson(QJsonDocument::Compact)));
@@ -571,6 +576,43 @@ private slots:
     QVERIFY2(localStopValid(state),
              QJsonDocument(state).toJson(QJsonDocument::Compact).constData());
     QVERIFY(state["blocked"].toBool());
+  }
+  void freshnessIgnoresTheLocalWallClock() {
+    Repository repo;
+    repo.set("settings", "ride-group.enabled", "true");
+    QTemporaryDir root;
+    RideGroupService service(
+        &repo, nullptr, std::make_shared<RideGroupJournal>(root.path(), false));
+    QTRY_VERIFY(!service.busy());
+    service.enableSharing();
+    QTRY_VERIFY(!service.busy());
+    sendGrant(service, repo, fixture("control-grant.json"));
+    auto point = fixture("peer-position.json");
+    int seq = 12;
+    const auto accepted = [&](double server, double captured) {
+      point["seq"] = seq++;
+      point["captured_at_ms"] = captured;
+      point["received_at_ms"] = server - 50;
+      point["server_time_ms"] = server;
+      service.receive(
+          "ride-group:peers",
+          QString::fromUtf8(QJsonDocument(point).toJson(QJsonDocument::Compact)));
+      return service.peerCount() == 1;
+    };
+    const double hour = 3600000, now = QDateTime::currentMSecsSinceEpoch();
+    // The server clock is an hour behind, then an hour ahead of this DBC.
+    QVERIFY(accepted(now - hour, now - hour - 1000));
+    QVERIFY(accepted(now + hour, now + hour - 1000));
+    // Producer fix up to two seconds ahead of the server, as it admits.
+    QVERIFY(accepted(now + hour + 10, now + hour + 1500));
+    service.stopSharing();
+    QTRY_VERIFY(!service.busy());
+    service.enableSharing();
+    QTRY_VERIFY(!service.busy());
+    sendGrant(service, repo, fixture("control-grant.json"));
+    QVERIFY(!accepted(now + hour + 20, now + hour + 2500));
+    QVERIFY(!accepted(now + hour + 30, now + hour + 30 - 10001));
+    QVERIFY(accepted(now + hour + 40, now + hour + 1600));
   }
   void activityIsNotRepeatedByHashPollsOrVisibilityRefresh() {
     Repository repo;
