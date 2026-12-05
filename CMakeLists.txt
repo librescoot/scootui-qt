@@ -73,6 +73,7 @@ set(CPP_SOURCES
     src/core/HmiLatencyMonitor.cpp
     src/core/Application.cpp
     src/core/BootGate.cpp
+    src/core/BootHandover.cpp
     src/core/BootTransition.cpp
     src/core/ShortcutMenuItems.cpp
     src/services/DestinationRpc.cpp
@@ -191,6 +192,7 @@ set(CPP_HEADERS
     src/core/HmiLatencyMetrics.h
     src/core/Application.h
     src/core/BootGate.h
+    src/core/BootHandover.h
     src/core/BootTransition.h
     src/models/Enums.h
     src/models/EnumStrings.h
@@ -1019,6 +1021,12 @@ if(BUILD_TESTING)
     target_include_directories(boot_transition_test PRIVATE src)
     target_link_libraries(boot_transition_test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME boot_transition_test COMMAND boot_transition_test)
+
+    qt_add_executable(boot_handover_test tests/BootHandoverTest.cpp
+        src/core/BootHandover.cpp src/core/BootHandover.h)
+    target_include_directories(boot_handover_test PRIVATE src)
+    target_link_libraries(boot_handover_test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME boot_handover_test COMMAND boot_handover_test)
 
     qt_add_executable(hmi_latency_test tests/HmiLatencyTest.cpp
         src/core/HmiLatencyMonitor.cpp src/core/HmiLatencyMonitor.h)

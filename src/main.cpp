@@ -15,6 +15,7 @@
 
 #include "core/EnvConfig.h"
 #include "core/Application.h"
+#include "core/BootHandover.h"
 #include "core/DataPartition.h"
 #include "repositories/BootChannels.h"
 #include "repositories/BootPrefetch.h"
@@ -70,6 +71,10 @@ int main(int argc, char *argv[])
 {
     g_bootTimer.start();
     BOOT_MARK("main() entered");
+    // Sent before anything else so the animation's finale overlaps the rest
+    // of startup instead of following the first frame.
+    if (BootAnimation::cue() > 0)
+        BOOT_MARK("boot animation cued");
     EnvConfig::initialize();
 
     // Redis is reachable well before Qt is up, so the fetch overlaps platform

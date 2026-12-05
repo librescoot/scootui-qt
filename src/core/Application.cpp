@@ -5,6 +5,7 @@
 #include "AppConfig.h"
 #include "EnvConfig.h"
 #include "core/BootGate.h"
+#include "core/BootHandover.h"
 #include "core/BootTransition.h"
 #include "repositories/BootChannels.h"
 #include "repositories/BootPrefetch.h"
@@ -1429,23 +1430,31 @@ void Application::fadeInOverlay()
         qDebug() << "Boot animation stop requested";
     };
 
-    if (qEnvironmentVariable("QT_QPA_EGLFS_INTEGRATION") != QLatin1String("eglfs_fbdev")
-        || !QFile::exists(QStringLiteral("/sys/class/graphics/fb1/overlay_alpha"))) {
-        stopBootAnimation();
-        return;
-    }
+    const bool overlay = qEnvironmentVariable("QT_QPA_EGLFS_INTEGRATION") == QLatin1String("eglfs_fbdev")
+        && QFile::exists(QStringLiteral("/sys/class/graphics/fb1/overlay_alpha"));
 
-    qDebug() << "Starting live boot crossfade";
-    auto *transition = new BootTransition(this);
-    connect(transition, &BootTransition::finished, this, [stopBootAnimation](bool visible) {
-        if (visible) {
+    // The player gets a bounded chance to reach an exit point on its own.
+    // Whatever it does, the reveal below runs and the stop cleans up after it.
+    auto *handover = new BootHandover(this);
+    connect(handover, &BootHandover::finished, this, [this, overlay, stopBootAnimation](bool exited) {
+        qDebug() << "Boot animation handover, player exited:" << exited;
+        if (!overlay) {
             stopBootAnimation();
-        } else {
-            qCritical() << "Cannot reveal dashboard overlay; restarting the display application";
-            QCoreApplication::exit(1);
+            return;
         }
+        qDebug() << "Starting live boot crossfade";
+        auto *transition = new BootTransition(this);
+        connect(transition, &BootTransition::finished, this, [stopBootAnimation](bool visible) {
+            if (visible) {
+                stopBootAnimation();
+            } else {
+                qCritical() << "Cannot reveal dashboard overlay; restarting the display application";
+                QCoreApplication::exit(1);
+            }
+        });
+        transition->start();
     });
-    transition->start();
+    handover->start();
 #endif
 }
 
