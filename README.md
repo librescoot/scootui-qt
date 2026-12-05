@@ -54,16 +54,34 @@ exit service mode.
 
 ## Boot animation handoff
 
+`boot-animation.service` owns the primary plane (`/dev/fb0`) until the dashboard
+has a frame to show. The dashboard talks to the player with two signals, sent
+to the processes listed in the unit's cgroup
+(`/sys/fs/cgroup/system.slice/boot-animation.service/cgroup.procs`):
+
+| Signal | Sent | Meaning |
+|---|---|---|
+| `SIGUSR1` | First thing in `main()` | Cue: the UI is on its way, so the player can leave its opening hold and play its finale. |
+| `SIGUSR2` | After the first completed UI frame | Handover request: the player runs to its next exit point and exits on its own, leaving its last frame in the framebuffer. |
+
+After the handover request the dashboard waits for the player to exit, for at
+most 1500 ms. The wait is a pidfd watched by the event loop, so it starts no
+process, does no polling and keeps rendering running. The dashboard goes on
+immediately when the unit is not running (no cgroup directory, as on
+development hosts and images without the unit), when the player has already
+exited, or when the request cannot be delivered. At the deadline it goes on
+with the player still running.
+
 On DBC images with the IPU overlay framebuffer, the launcher selects
 `eglfs_fbdev`: GPU rendering goes to `/dev/fb1` while the boot animation stays
-live on `/dev/fb0`. After the first completed UI frame, the overlay fades from
-transparent to opaque over 250 ms. Only then is the boot animation asked
-to stop. This does not wait for the animation to finish playing.
-
+on `/dev/fb0`. Once the wait is over, the overlay fades from transparent to
+opaque over 250 ms, and then `systemctl stop boot-animation.service` cleans up.
 If the fade helper fails or times out, the dashboard attempts to reveal the
 overlay directly before stopping the animation. If that also fails, it exits
-for the service supervisor to restart it. Images without a usable overlay
-use DRM/KMS and a direct first-frame handoff.
+for the service supervisor to restart it.
+
+Images without a usable overlay use DRM/KMS. There the same handover request
+and bounded wait are followed directly by the stop.
 
 ## SMS inbox
 
