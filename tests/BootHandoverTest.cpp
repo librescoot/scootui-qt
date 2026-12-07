@@ -9,7 +9,10 @@
 
 #include "core/BootHandover.h"
 
-// Stands in for the player: a shell that logs the signals it receives.
+// Stands in for the player: a shell that logs the signals it receives. Its
+// process name is that of the shell, so tests pass fakeName as the player name.
+static const QString fakeName = QStringLiteral("sh");
+
 class FakePlayer
 {
 public:
@@ -68,7 +71,7 @@ private slots:
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         FakePlayer player(dir, exitOnHandover);
-        QCOMPARE(BootAnimation::cue(player.procsPath()), 1);
+        QCOMPARE(BootAnimation::cue(player.procsPath(), fakeName), 1);
         QTRY_COMPARE(player.log(), QByteArray("cue\n"));
         QVERIFY(player.running());
     }
@@ -78,7 +81,7 @@ private slots:
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         FakePlayer player(dir, "echo handover >> \"$1\"; sleep 0.2; kill $child; exit 0");
-        BootHandover handover(nullptr, player.procsPath(), 5000);
+        BootHandover handover(nullptr, player.procsPath(), 5000, fakeName);
         QSignalSpy finished(&handover, &BootHandover::finished);
         QElapsedTimer elapsed;
         elapsed.start();
@@ -99,7 +102,7 @@ private slots:
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         FakePlayer player(dir, QByteArray());
-        BootHandover handover(nullptr, player.procsPath(), 150);
+        BootHandover handover(nullptr, player.procsPath(), 150, fakeName);
         QSignalSpy finished(&handover, &BootHandover::finished);
         QElapsedTimer elapsed;
         elapsed.start();
@@ -109,6 +112,24 @@ private slots:
         QVERIFY(elapsed.elapsed() >= 150);
         QVERIFY(elapsed.elapsed() < 1000);
         QCOMPARE(finished.first().first().toBool(), false);
+        QVERIFY(player.running());
+    }
+
+    // The launch script or systemd's executor may still be the only process in
+    // the unit; the default action of SIGUSR1 would kill it.
+    void onlyThePlayerIsSignalled()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        FakePlayer player(dir, exitOnHandover);
+        QVERIFY(player.running());
+        QCOMPARE(BootAnimation::cue(player.procsPath()), 0);
+        BootHandover handover(nullptr, player.procsPath(), 5000);
+        QSignalSpy finished(&handover, &BootHandover::finished);
+        handover.start();
+        QCOMPARE(finished.size(), 1);
+        QTest::qWait(100);
+        QCOMPARE(player.log(), QByteArray());
         QVERIFY(player.running());
     }
 
@@ -156,7 +177,9 @@ private slots:
         QVERIFY(file.open(QIODevice::WriteOnly));
         file.write("1\n");
         file.close();
-        BootHandover handover(nullptr, path, 5000);
+        QFile comm(QStringLiteral("/proc/1/comm"));
+        QVERIFY(comm.open(QIODevice::ReadOnly));
+        BootHandover handover(nullptr, path, 5000, QString::fromUtf8(comm.readAll().trimmed()));
         QSignalSpy finished(&handover, &BootHandover::finished);
         handover.start();
         QCOMPARE(finished.size(), 1);

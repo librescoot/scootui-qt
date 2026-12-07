@@ -56,8 +56,11 @@ exit service mode.
 
 `boot-animation.service` owns the primary plane (`/dev/fb0`) until the dashboard
 has a frame to show. The dashboard talks to the player with two signals, sent
-to the processes listed in the unit's cgroup
-(`/sys/fs/cgroup/system.slice/boot-animation.service/cgroup.procs`):
+to the processes named `boot-animation` in the unit's cgroup
+(`/sys/fs/cgroup/system.slice/boot-animation.service/cgroup.procs`). Anything
+else in the unit, such as the launch script before it starts the player, would
+be killed by them. A player that starts after the cue was sent finds the
+dashboard already running and takes that as the cue.
 
 | Signal | Sent | Meaning |
 |---|---|---|

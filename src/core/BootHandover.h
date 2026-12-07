@@ -14,11 +14,20 @@ inline QString defaultProcsPath()
     return QStringLiteral("/sys/fs/cgroup/system.slice/boot-animation.service/cgroup.procs");
 }
 
-QList<qint64> unitPids(const QString &procsPath);
+inline QString defaultPlayerName()
+{
+    return QStringLiteral("boot-animation");
+}
+
+// The processes in the unit that are the player itself. Anything else there
+// (systemd setting the unit up, the launch script) would die on SIGUSR1 or
+// SIGUSR2, so only the player is ever signalled; a player that starts after
+// the cue picks it up itself.
+QList<qint64> playerPids(const QString &procsPath, const QString &name = defaultPlayerName());
 
 // SIGUSR1: the UI is on its way, the player may leave its opening hold.
 // Returns the number of processes signalled.
-int cue(const QString &procsPath = defaultProcsPath());
+int cue(const QString &procsPath = defaultProcsPath(), const QString &name = defaultPlayerName());
 
 }
 
@@ -30,7 +39,8 @@ class BootHandover : public QObject
 public:
     explicit BootHandover(QObject *parent = nullptr,
                           QString procsPath = BootAnimation::defaultProcsPath(),
-                          int timeoutMs = 1500);
+                          int timeoutMs = 1500,
+                          QString playerName = BootAnimation::defaultPlayerName());
     ~BootHandover() override;
     void start();
 
@@ -45,6 +55,7 @@ private:
     void closeAll();
 
     QString m_procsPath;
+    QString m_playerName;
     QTimer m_timeout;
     QList<int> m_pidfds;
     int m_waiting = 0;

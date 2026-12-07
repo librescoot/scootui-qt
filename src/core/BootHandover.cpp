@@ -13,7 +13,7 @@
 #include <unistd.h>
 #endif
 
-QList<qint64> BootAnimation::unitPids(const QString &procsPath)
+QList<qint64> BootAnimation::playerPids(const QString &procsPath, const QString &name)
 {
     QList<qint64> pids;
     QFile file(procsPath);
@@ -21,28 +21,32 @@ QList<qint64> BootAnimation::unitPids(const QString &procsPath)
         return pids;
     for (const QByteArray &line : file.readAll().split('\n')) {
         const qint64 pid = line.trimmed().toLongLong();
-        if (pid > 0)
+        if (pid <= 0)
+            continue;
+        QFile comm(QStringLiteral("/proc/%1/comm").arg(pid));
+        if (comm.open(QIODevice::ReadOnly) && comm.readAll().trimmed() == name.toUtf8())
             pids.append(pid);
     }
     return pids;
 }
 
-int BootAnimation::cue(const QString &procsPath)
+int BootAnimation::cue(const QString &procsPath, const QString &name)
 {
     int signalled = 0;
 #ifdef Q_OS_LINUX
-    for (const qint64 pid : unitPids(procsPath)) {
+    for (const qint64 pid : playerPids(procsPath, name)) {
         if (::kill(static_cast<pid_t>(pid), SIGUSR1) == 0)
             ++signalled;
     }
 #else
     Q_UNUSED(procsPath);
+    Q_UNUSED(name);
 #endif
     return signalled;
 }
 
-BootHandover::BootHandover(QObject *parent, QString procsPath, int timeoutMs)
-    : QObject(parent), m_procsPath(std::move(procsPath))
+BootHandover::BootHandover(QObject *parent, QString procsPath, int timeoutMs, QString playerName)
+    : QObject(parent), m_procsPath(std::move(procsPath)), m_playerName(std::move(playerName))
 {
     m_timeout.setSingleShot(true);
     m_timeout.setInterval(timeoutMs);
@@ -65,7 +69,7 @@ void BootHandover::start()
 
 #ifdef Q_OS_LINUX
     bool refused = false;
-    for (const qint64 pid : BootAnimation::unitPids(m_procsPath)) {
+    for (const qint64 pid : BootAnimation::playerPids(m_procsPath, m_playerName)) {
         // A pidfd turns readable when its process exits, so the wait costs
         // nothing until then and cannot be fooled by a reused pid.
         const int fd = static_cast<int>(::syscall(SYS_pidfd_open, static_cast<pid_t>(pid), 0));
