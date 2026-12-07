@@ -7,6 +7,7 @@
 #include "core/BootGate.h"
 #include "core/BootHandover.h"
 #include "core/BootTransition.h"
+#include "core/BootWipe.h"
 #include "repositories/BootChannels.h"
 #include "repositories/BootPrefetch.h"
 #include "repositories/MdbRepository.h"
@@ -231,11 +232,14 @@ void Application::observeWindow(QQuickWindow *window)
 {
     if (m_latencyMonitor)
         m_latencyMonitor->attachWindow(window);
+    if (m_bootWipe)
+        m_bootWipe->setWindow(window);
 }
 
 bool Application::initialize(QQmlApplicationEngine &engine)
 {
     m_latencyMonitor = new HmiLatencyMonitor(this);
+    m_bootWipe = new BootWipe(this);
     // Two independent choices. Which repository backs the UI, and whether the
     // simulator panel runs on top of it. They used to be one: "no Redis host"
     // meant both, which ruled out driving a dedicated Redis from the panel or
@@ -264,6 +268,7 @@ bool Application::initialize(QQmlApplicationEngine &engine)
 
     qmlRegisterUncreatableMetaObject(ScootEnums::staticMetaObject, "ScootUI", 1, 0, "Scooter", "");
     qmlRegisterType<PairingQrItem>("ScootUI.Pairing", 1, 0, "PairingQr");
+    qmlRegisterType<TransparentFill>("ScootUI.Boot", 1, 0, "TransparentFill");
 
     BOOT_MARK("createStores() start");
     createStores(engine);
@@ -1311,6 +1316,7 @@ void Application::registerContextProperties(QQmlApplicationEngine &engine)
     ctx->setContextProperty(QStringLiteral("appHeight"), EnvConfig::resolution().height());
     ctx->setContextProperty(QStringLiteral("scaleFactor"), EnvConfig::scaleFactor());
     ctx->setContextProperty(QStringLiteral("hideUsbWarning"), EnvConfig::hideUsbWarning());
+    ctx->setContextProperty(QStringLiteral("bootWipe"), m_bootWipe);
 
     m_bootGate = new BootGate(this);
     connect(m_bootGate, &BootGate::clusterWarmChanged, this, [this]() {
@@ -1442,16 +1448,23 @@ void Application::fadeInOverlay()
             stopBootAnimation();
             return;
         }
-        qDebug() << "Starting live boot crossfade";
-        auto *transition = new BootTransition(this);
-        connect(transition, &BootTransition::finished, this, [stopBootAnimation](bool visible) {
+        auto revealed = [stopBootAnimation](bool visible) {
             if (visible) {
                 stopBootAnimation();
             } else {
                 qCritical() << "Cannot reveal dashboard overlay; restarting the display application";
                 QCoreApplication::exit(1);
             }
-        });
+        };
+        if (m_bootWipe->available()) {
+            qDebug() << "Starting boot wipe";
+            connect(m_bootWipe, &BootWipe::finished, this, revealed);
+            m_bootWipe->start();
+            return;
+        }
+        qDebug() << "Starting live boot crossfade";
+        auto *transition = new BootTransition(this);
+        connect(transition, &BootTransition::finished, this, revealed);
         transition->start();
     });
     handover->start();

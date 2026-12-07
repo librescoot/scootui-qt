@@ -83,6 +83,13 @@ If the fade helper fails or times out, the dashboard attempts to reveal the
 overlay directly before stopping the animation. If that also fails, it exits
 for the service supervisor to restart it.
 
+When the kernel offers `/sys/class/graphics/fb1/overlay_pixel_alpha` and the
+window has an alpha channel, a wipe replaces the fade. The dashboard covers
+itself with transparent pixels, switches the overlay to per-pixel alpha and
+attaches it, then a scan line moves down the screen over 450 ms, revealing the
+dashboard above it over the animation's last frame. Once a frame without the
+cover is on screen, the overlay returns to global alpha at 255.
+
 Images without a usable overlay use DRM/KMS. There the same handover request
 and bounded wait are followed directly by the stop.
 

@@ -523,4 +523,10 @@ Window {
         asynchronous: true
         sourceComponent: Component { BluetoothPinCodeOverlay { anchors.fill: parent } }
     }
+
+    // Above everything: only shown while the boot wipe reveals the dashboard.
+    BootWipeOverlay {
+        anchors.fill: parent
+        z: 100000
+    }
 }

@@ -50,6 +50,7 @@ class QQuickWindow;
 class BootPrefetch;
 class AmbientLightProbe;
 class BootGate;
+class BootWipe;
 class ScreenPreloader;
 class QTimer;
 
@@ -172,6 +173,7 @@ private:
     QString m_mapDownloadHold;
     QTimer *m_mapInstallHeartbeat = nullptr;
     BootGate *m_bootGate = nullptr;
+    BootWipe *m_bootWipe = nullptr;
     ScreenPreloader *m_screenPreloader = nullptr;
     QTimer *m_clusterWarmFallback = nullptr;
     bool m_uiPresented = false;

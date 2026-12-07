@@ -75,6 +75,7 @@ set(CPP_SOURCES
     src/core/BootGate.cpp
     src/core/BootHandover.cpp
     src/core/BootTransition.cpp
+    src/core/BootWipe.cpp
     src/core/ShortcutMenuItems.cpp
     src/services/DestinationRpc.cpp
     src/services/RideGroupJson.cpp
@@ -194,6 +195,7 @@ set(CPP_HEADERS
     src/core/BootGate.h
     src/core/BootHandover.h
     src/core/BootTransition.h
+    src/core/BootWipe.h
     src/models/Enums.h
     src/models/EnumStrings.h
     src/models/MenuNode.h
@@ -383,6 +385,7 @@ set(QML_FILES
     qml/overlays/MilestoneCelebrationOverlay.qml
     qml/overlays/DebugOverlay.qml
     qml/overlays/ServiceModeOverlay.qml
+    qml/overlays/BootWipeOverlay.qml
     qml/simulator/SimulatorWindow.qml
     qml/notifications/QueuedNotificationCounts.qml
     qml/notifications/NotificationCard.qml
@@ -1021,6 +1024,13 @@ if(BUILD_TESTING)
     target_include_directories(boot_transition_test PRIVATE src)
     target_link_libraries(boot_transition_test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME boot_transition_test COMMAND boot_transition_test)
+
+    qt_add_executable(boot_wipe_test tests/BootWipeTest.cpp
+        src/core/BootWipe.cpp src/core/BootWipe.h)
+    target_include_directories(boot_wipe_test PRIVATE src)
+    target_link_libraries(boot_wipe_test PRIVATE Qt6::Quick Qt6::Test)
+    add_test(NAME boot_wipe_test COMMAND boot_wipe_test)
+    set_tests_properties(boot_wipe_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     qt_add_executable(boot_handover_test tests/BootHandoverTest.cpp
         src/core/BootHandover.cpp src/core/BootHandover.h)
